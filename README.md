@@ -1,6 +1,6 @@
 # COMP3314 Group 15 - MFA Reproduction
 
-From-scratch Python implementations of USF silhouette matching, LDA, LPP, MFA-1, MFA-2, DATER, and MMFA for a COMP3314 group project.
+From-scratch Python implementations of the paper's gait recognition and content-based image retrieval experiments for a COMP3314 group project. The gait methods are USF silhouette matching, LDA, LPP, MFA-1, MFA-2, DATER, and MMFA. The retrieval methods are Euclidean matching, BDA, MBA, KDBDA, and KMBA.
 
 ## Paper
 
@@ -117,6 +117,73 @@ For continuous-recording evaluation, provide `Gal.npz` and the required `PrbA.np
 .venv/Scripts/python.exe run_experiment.py --methods USFBaseline --baseline-sequences path/to/ordered-recordings --foreground-value 1 --output results/ordered-baseline
 ```
 
+## Content-based image retrieval
+
+### Data and features
+
+The CBIR experiments use the supplied Corel-10K distribution, with 100 numeric category folders and 100 images per category. Place its `dataset` directory under `data/corel-10k-dataset-main/`. Category zero is retained. All 10,000 images decode successfully. The main experiment retains the pixel-identical pair `45/45_4553.jpg` and `45/45_4588.jpg`, and the manually flagged `91/91_9145.jpg`. The latter shows cigars among instrument examples and is a fully opaque PNG/RGBA image with a JPG extension. The loader decodes by content and converts every image to RGB. File hashes, actual formats, dimensions, and duplicate groups are saved in the dataset audit. [Corel-10K distribution](https://github.com/gabrieldgf4/corel-10k-dataset)
+
+The feature vector follows Section VI-B and has 285 coordinates.
+
+| Descriptor | Definition | Coordinates |
+| --- | --- | ---: |
+| Color | Joint HSV histogram with 8 hue, 8 saturation, and 4 value bins | 256 |
+| Texture | Three Haar pyramid levels, four subbands per level, mean and population SD | 24 |
+| Shape | Global frequencies of horizontal, 45-degree, vertical, 135-degree, and isotropic edges | 5 |
+
+Images retain their original dimensions and orientation. Histograms are divided by the number of pixels or image blocks. Texture statistics use signed wavelet coefficients and replicated boundaries for odd-sized levels. Luminance is full-range `0.299 R + 0.587 G + 0.114 B`. Edge detection uses the five MPEG-7 filters, power-of-two blocks targeting approximately 1,100 blocks per image, and a threshold of `11/255`. The concatenated vector is standardized with the unlabeled database's per-coordinate mean and population SD. These extraction conventions make the details left unspecified in the target paper explicit. [Edge descriptor reference](https://www.ee.columbia.edu/~sfchang/course/spr/papers/MPEG-7colortexture.pdf)
+
+### Run CBIR
+
+```powershell
+.venv/Scripts/python.exe run_cbir.py --workers 6 --output results/cbir
+```
+
+The default experiment uses 300 randomly selected queries with seed zero, nine feedback rounds, and precision at 20, 30, 40, 50, 60, and 70 results. Every method uses the same query list. Both kernel methods evaluate all 21 bandwidths `delta = 2 ** ((n - 10) / 2.5) * delta0`, with `n = 0, ..., 20`. Here `delta0` is the RMS of the per-coordinate database population SDs, equal to approximately one after standardization. The Gaussian kernel is `exp(-squared_distance / (2 * delta ** 2))`.
+
+The first run caches feature vectors and an approximately 800 MB squared-distance matrix under `results/cache`. Worker processes share the distance cache through read-only memory mapping. Completed queries are checkpointed inside each job archive. Resume an interrupted experiment with the same arguments and `--resume`.
+
+```powershell
+.venv/Scripts/python.exe run_cbir.py --workers 6 --output results/cbir --resume
+```
+
+### Methods and feedback protocol
+
+- **BDA** implements Equation (16) with the positive scatter shrunk toward its trace-scaled identity using `mu = 0.1`, following Equation (4) of the original BiasMap paper. The nonzero discriminant directions are obtained from Fisher GED and normalized to unit Euclidean norm. [BDA reference](https://doi.org/10.1109/CVPR.2001.990450)
+- **MBA** implements Equation (17), with positive-only intrinsic neighbors and the globally closest positive-negative margin pairs. Its Ratio Trace solution uses GED. The defaults are `k1 = 3` and `k2 = 10`, clipped to the available positives and cross-class pairs.
+- **KMBA** implements Equation (18) using the feedback Gram matrix and unit-RKHS-norm projection directions. Gaussian-kernel neighbor order agrees with squared Euclidean neighbor order, so the input distances determine the graph ordering.
+- **KDBDA** implements the direct method in Table I and the modified criterion in Equation (28) of Tao et al. (2006). It removes the null space of the negative scatter, whitens that scatter, diagonalizes the positive scatter plus the whitened identity, and applies the prescribed final inverse-square-root scaling. Its output dimension also follows the paper's upper bound of the positive sample count minus one. This method is called DKBDA in the cited source. A regression verifies the kernel implementation against explicit feature-space scatters. [KDBDA reference](https://mmlab.ie.cuhk.edu.hk/2006/01658034.pdf)
+
+Each query is an initial positive and is excluded from the retrieval results and feedback pool. Round zero ranks by original Euclidean distance. Each later round selects the first five positives and first five negatives from the top 40 currently unlabeled images, using fewer when unavailable. Labels accumulate across rounds. The displayed result list contains previously labeled positives followed by the unseen ranking, and known negatives leave the candidate pool. This interface convention follows Section IV of the cited KDBDA system. Evaluation includes the displayed positives.
+
+The learned ranking uses squared distance to the feedback-positive centroid in the fitted subspace. Retrieval ties are resolved by original Euclidean distance and then database index. A round with fewer than two positives or no negatives carries forward its previous metric, and its skipped fit is recorded. Precision SD is the population SD over queries.
+
+All learned methods request ten output directions and use the available feasible rank. The target paper leaves the CBIR output dimensions, graph parameters, BDA shrinkage, normalization details, and parts of the feedback interface unspecified. The defaults above are explicit reproduction choices. Each query's model uses only its accumulated feedback labels. Database labels supply the simulated user judgments and evaluation ground truth.
+
+For each kernel method, one bandwidth maximizes the final-round mean precision averaged over all six cutoffs and all 300 queries. That bandwidth supplies the complete reported curve. This selection uses evaluation-query labels. The paper reports the best of 21 kernel settings and leaves the detailed selection metric unspecified. Every candidate and the selected setting are saved for inspection.
+
+### CBIR results
+
+The completed experiment uses all 10,000 database images and 300 fixed random queries, covering 98 categories. Feedback methods are reported after round nine. Euclidean matching supplies the round-zero baseline. Each cell gives reproduced precision / approximate paper precision, in percent.
+
+| Method | P@20 | P@30 | P@40 | P@50 | P@60 | P@70 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Euclidean | 28.93 / ~30 | 25.59 / ~26 | 23.21 / ~24 | 21.58 / ~22 | 20.19 / ~21 | 18.82 / ~20 |
+| BDA | 92.30 / ~82 | 86.07 / ~73 | 79.27 / ~64 | 70.59 / ~55 | 62.84 / ~48 | 56.60 / ~43 |
+| MBA | 77.53 / ~82 | 65.10 / ~74 | 55.33 / ~67 | 47.13 / ~59 | 40.93 / ~52 | 36.34 / ~47 |
+| KDBDA | 86.35 / ~86 | 78.06 / ~80 | 67.27 / ~74 | 56.13 / ~66 | 47.93 / ~59 | 41.99 / ~54 |
+| KMBA | 88.25 / ~86 | 80.72 / ~81 | 72.39 / ~75 | 63.21 / ~67 | 55.18 / ~60 | 48.69 / ~54 |
+
+The paper reports curves in Figures 5-6. The reference values are manual visual readings rounded to two decimal places, with an estimated readout uncertainty of about 0.01 in precision or SD. The original query-level measurements are unavailable. The reference file supplies approximate precision and SD at all six cutoffs. [Paper figure readings](references/cbir_paper_reference.csv)
+
+The selected Gaussian settings are `n = 17`, `delta = 6.96440451` for KDBDA and `n = 14`, `delta = 3.03143313` for KMBA. Both selections evaluate the complete 21-value grid. All 45 jobs finish all 300 queries, giving 13,500 query sessions. The generated `summary.csv` includes precision and SD for every round and cutoff. `per_query_scores.csv` contains the corresponding individual scores. `precision_curves.png`, `standard_deviation_curves.png`, and `paper_comparison.png` visualize these results under the selected output directory.
+
+All four learned methods improve on their common initial Euclidean precision. BDA has the highest final precision at all six cutoffs in this run. KMBA exceeds MBA and KDBDA at all six final cutoffs. The ordering differs from the target paper, which reports MBA outperforming BDA and KMBA as the strongest method overall.
+
+The feedback trajectories also differ by method. By round nine, the mean number of newly labeled positives is 32.63 for BDA and 22.01 for MBA. Their displayed-result precision includes these accumulated positives. Seven queries acquire no positive beyond the initial query throughout the nine rounds. Each learned method records 124 rounds without sufficient positive feedback for fitting and carries forward its preceding metric in those rounds.
+
+This is an adapted partial reproduction on a balanced 100-category, 10,000-image collection. The target paper uses over 22,000 images and 100 concepts, and the overlap of images and labels is unverified. Possible contributors to the different numerical results and method ordering include database composition, query selection, image preprocessing, the explicit dimension and graph settings, shrinkage, and feedback-interface conventions.
+
 ## Code and generated outputs
 
 ```text
@@ -124,6 +191,8 @@ mfa/                 Algorithms, data loading, and sequence evaluation
 tests/               Numerical and paper-specific regression checks
 run_experiment.py    Main experiment entry point
 search_mmfa.py       Parallel MMFA search and result aggregation
+run_cbir.py          CBIR feature extraction, feedback, kernel search, and comparison
+references/          Approximate readings of the paper's CBIR figures
 requirements.txt     Pinned Python dependencies
 ```
 
@@ -135,6 +204,6 @@ Each run writes dataset audits, parameter and version metadata, candidate scores
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-The 24 checks cover graph definitions, GED equivalence, trace-ratio optimization, sequence matching, bilinear projections, matrix update order, baseline temporal correlation, input handling, and search aggregation.
+The 33 checks cover graph definitions, GED equivalence, trace-ratio optimization, sequence matching, bilinear projections, matrix update order, baseline temporal correlation, input handling, search aggregation, CBIR features, kernel scatters, feedback isolation, and checkpoint reuse.
 
-The Python algorithms, data adapter, runners, and checks were implemented from scratch for this reproduction. NumPy and SciPy provide array operations, linear algebra, MAT-file reading, sparse matrices, and distances. Matplotlib provides figures. The MPCA package supplies the sample data and its preprocessing documentation. Its paper is Haiping Lu, K. N. Plataniotis, and A. N. Venetsanopoulos, *MPCA: Multilinear Principal Component Analysis of Tensor Objects*, IEEE Transactions on Neural Networks, 19(1), 18-39, 2008. Retain the data provider's attribution and applicable license when obtaining or handling that package.
+The Python algorithms, data adapters, runners, and checks were implemented from scratch for this reproduction. NumPy and SciPy provide array operations, linear algebra, MAT-file reading, sparse matrices, and distances. Matplotlib provides figures and HSV conversion. Pillow decodes images. The MPCA package supplies the gait sample data and its preprocessing documentation. Its paper is Haiping Lu, K. N. Plataniotis, and A. N. Venetsanopoulos, *MPCA: Multilinear Principal Component Analysis of Tensor Objects*, IEEE Transactions on Neural Networks, 19(1), 18-39, 2008. The Corel-10K distributor credits Guang-Hai Liu and requests citation of Liu, Li, Zhang, and Xu, *Image retrieval based on micro-structure descriptor*, Pattern Recognition, 44(9), 2123-2133, 2011. This project extracts the target MFA paper's descriptors from those images. Retain the data providers' attribution and applicable licenses when obtaining or handling their packages.
