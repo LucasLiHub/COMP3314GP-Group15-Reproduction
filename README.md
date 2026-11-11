@@ -136,21 +136,23 @@ Images retain their original dimensions and orientation. Histograms are divided 
 ### Run CBIR
 
 ```powershell
-.venv/Scripts/python.exe run_cbir.py --workers 6 --output results/cbir
+.venv/Scripts/python.exe run_cbir.py --tune --workers 8 --output results/cbir-tuned
 ```
 
-The default experiment uses 300 randomly selected queries with seed zero, nine feedback rounds, and precision at 20, 30, 40, 50, 60, and 70 results. Every method uses the same query list. Both kernel methods evaluate all 21 bandwidths `delta = 2 ** ((n - 10) / 2.5) * delta0`, with `n = 0, ..., 20`. Here `delta0` is the RMS of the per-coordinate database population SDs, equal to approximately one after standardization. The Gaussian kernel is `exp(-squared_distance / (2 * delta ** 2))`.
+The experiment uses 300 randomly selected queries with seed zero, nine feedback rounds, and precision at 20, 30, 40, 50, 60, and 70 results. Every setting uses the same query list. Tuning searches requested dimensions `{2, 5, 10, 20, 30}`, positive-neighbor counts `{1, 3, 5}`, and margin-pair counts `{5, 10, 25, 50, 100}`. BDA and KDBDA vary the output dimension. MBA and KMBA vary all three parameters. The `--dimensions`, `--k1-grid`, and `--k2-grid` options customize these grids and also activate tuning.
 
-The first run caches feature vectors and an approximately 800 MB squared-distance matrix under `results/cache`. Worker processes share the distance cache through read-only memory mapping. Completed queries are checkpointed inside each job archive. Resume an interrupted experiment with the same arguments and `--resume`.
+Both kernel methods sweep all 21 bandwidths `delta = 2 ** ((n - 10) / 2.5) * delta0`, with `n = 0, ..., 20`. Here `delta0` is the RMS of the per-coordinate database population SDs, equal to approximately one after standardization. The Gaussian kernel is `exp(-squared_distance / (2 * delta ** 2))`. A seed sweep chooses initial bandwidths. The search then alternates a complete structural grid at each incumbent bandwidth with a complete bandwidth sweep at each selected structural setting. It stops when the selected job identities stabilize. This procedure visits a subset of the full joint Cartesian product. All evaluated combinations are retained.
+
+The first run caches feature vectors and an approximately 800 MB squared-distance matrix under `results/cache`. Worker processes share the distance cache through read-only memory mapping. Completed queries are checkpointed inside each job archive. Resume an interrupted experiment with the same grids, fitting code, and query arguments, adding `--resume`.
 
 ```powershell
-.venv/Scripts/python.exe run_cbir.py --workers 6 --output results/cbir --resume
+.venv/Scripts/python.exe run_cbir.py --tune --workers 8 --output results/cbir-tuned --resume
 ```
 
 ### Methods and feedback protocol
 
 - **BDA** implements Equation (16) with the positive scatter shrunk toward its trace-scaled identity using `mu = 0.1`, following Equation (4) of the original BiasMap paper. The nonzero discriminant directions are obtained from Fisher GED and normalized to unit Euclidean norm. [BDA reference](https://doi.org/10.1109/CVPR.2001.990450)
-- **MBA** implements Equation (17), with positive-only intrinsic neighbors and the globally closest positive-negative margin pairs. Its Ratio Trace solution uses GED. The defaults are `k1 = 3` and `k2 = 10`, clipped to the available positives and cross-class pairs.
+- **MBA** implements Equation (17), with positive-only intrinsic neighbors and the globally closest positive-negative margin pairs. Its Ratio Trace solution uses GED. The searched `k1` and `k2` values are clipped to the available positives and cross-class pairs in each feedback round.
 - **KMBA** implements Equation (18) using the feedback Gram matrix and unit-RKHS-norm projection directions. Gaussian-kernel neighbor order agrees with squared Euclidean neighbor order, so the input distances determine the graph ordering.
 - **KDBDA** implements the direct method in Table I and the modified criterion in Equation (28) of Tao et al. (2006). It removes the null space of the negative scatter, whitens that scatter, diagonalizes the positive scatter plus the whitened identity, and applies the prescribed final inverse-square-root scaling. Its output dimension also follows the paper's upper bound of the positive sample count minus one. This method is called DKBDA in the cited source. A regression verifies the kernel implementation against explicit feature-space scatters. [KDBDA reference](https://mmlab.ie.cuhk.edu.hk/2006/01658034.pdf)
 
@@ -158,31 +160,44 @@ Each query is an initial positive and is excluded from the retrieval results and
 
 The learned ranking uses squared distance to the feedback-positive centroid in the fitted subspace. Retrieval ties are resolved by original Euclidean distance and then database index. A round with fewer than two positives or no negatives carries forward its previous metric, and its skipped fit is recorded. Precision SD is the population SD over queries.
 
-All learned methods request ten output directions and use the available feasible rank. The target paper leaves the CBIR output dimensions, graph parameters, BDA shrinkage, normalization details, and parts of the feedback interface unspecified. The defaults above are explicit reproduction choices. Each query's model uses only its accumulated feedback labels. Database labels supply the simulated user judgments and evaluation ground truth.
+Requested output dimensions are clipped to the available feasible rank in each feedback round, including KDBDA's positive-sample bound. Job-level dimensions and graph parameters override the scalar session defaults, and `selected_parameters.json` identifies the job used for each reported method. The target paper leaves the CBIR output dimensions, graph parameters, BDA shrinkage, normalization details, and parts of the feedback interface unspecified. The grids and extraction conventions above are explicit reproduction choices. BDA uses `mu = 0.1`. Each query's model uses only its accumulated feedback labels. Database labels supply the simulated user judgments and evaluation ground truth.
 
-For each kernel method, one bandwidth maximizes the final-round mean precision averaged over all six cutoffs and all 300 queries. That bandwidth supplies the complete reported curve. This selection uses evaluation-query labels. The paper reports the best of 21 kernel settings and leaves the detailed selection metric unspecified. Every candidate and the selected setting are saved for inspection.
+For each method, one complete parameter setting maximizes final-round mean precision averaged equally over all six cutoffs and all 300 queries. That setting supplies every point of the reported curve. Exact objective ties retain the first recorded job. This selection uses evaluation-query labels. The paper reports the best of 21 kernel settings and leaves the detailed selection metric unspecified. `parameter_scores.csv` ranks the evaluated settings, and `candidates.csv` records their round-by-round scores. The original scalar `--dimension`, `--k1`, and `--k2` arguments support runs with one output dimension and one graph configuration, and set the preferred seed point for tuning.
 
 ### CBIR results
 
-The completed experiment uses all 10,000 database images and 300 fixed random queries, covering 98 categories. Feedback methods are reported after round nine. Euclidean matching supplies the round-zero baseline. Each cell gives reproduced precision / approximate paper precision, in percent.
+The completed search uses all 10,000 database images and 300 fixed random queries, covering 98 categories. It evaluates 263 distinct settings and 78,900 query sessions. The settings comprise one Euclidean baseline, five BDA, 75 MBA, 67 KDBDA, and 115 KMBA candidates. At convergence, the complete structural grid at each selected bandwidth and all 21 bandwidths at each selected kernel structure have been evaluated.
+
+Each method uses the selected setting below for every query and every point of its reported curve. The requested dimension is clipped to the feasible rank during fitting. Mean final precision is the equally weighted average of P@20 through P@70 after nine feedback rounds.
+
+| Method | Requested d | k1 | k2 | Kernel index n | Bandwidth delta | Mean final precision |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| BDA | 20 | - | - | - | - | 74.93% |
+| MBA | 10 | 3 | 100 | - | - | 62.47% |
+| KDBDA | 30 | - | - | 16 | 5.27803164 | 66.49% |
+| KMBA | 30 | 3 | 100 | 14 | 3.03143313 | 70.41% |
+
+The table below gives reproduced precision / approximate paper precision, in percent. Feedback methods are reported after round nine, and Euclidean matching supplies the round-zero baseline.
 
 | Method | P@20 | P@30 | P@40 | P@50 | P@60 | P@70 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Euclidean | 28.93 / ~30 | 25.59 / ~26 | 23.21 / ~24 | 21.58 / ~22 | 20.19 / ~21 | 18.82 / ~20 |
-| BDA | 92.30 / ~82 | 86.07 / ~73 | 79.27 / ~64 | 70.59 / ~55 | 62.84 / ~48 | 56.60 / ~43 |
-| MBA | 77.53 / ~82 | 65.10 / ~74 | 55.33 / ~67 | 47.13 / ~59 | 40.93 / ~52 | 36.34 / ~47 |
-| KDBDA | 86.35 / ~86 | 78.06 / ~80 | 67.27 / ~74 | 56.13 / ~66 | 47.93 / ~59 | 41.99 / ~54 |
-| KMBA | 88.25 / ~86 | 80.72 / ~81 | 72.39 / ~75 | 63.21 / ~67 | 55.18 / ~60 | 48.69 / ~54 |
+| BDA | 92.17 / ~82 | 85.80 / ~73 | 79.25 / ~64 | 71.05 / ~55 | 63.68 / ~48 | 57.62 / ~43 |
+| MBA | 85.33 / ~82 | 75.27 / ~74 | 65.54 / ~67 | 56.22 / ~59 | 48.98 / ~52 | 43.49 / ~47 |
+| KDBDA | 86.68 / ~86 | 80.74 / ~80 | 72.08 / ~74 | 61.28 / ~66 | 52.38 / ~59 | 45.77 / ~54 |
+| KMBA | 89.43 / ~86 | 82.07 / ~81 | 75.00 / ~75 | 66.28 / ~67 | 58.16 / ~60 | 51.52 / ~54 |
 
 The paper reports curves in Figures 5-6. The reference values are manual visual readings rounded to two decimal places, with an estimated readout uncertainty of about 0.01 in precision or SD. The original query-level measurements are unavailable. The reference file supplies approximate precision and SD at all six cutoffs. [Paper figure readings](references/cbir_paper_reference.csv)
 
-The selected Gaussian settings are `n = 17`, `delta = 6.96440451` for KDBDA and `n = 14`, `delta = 3.03143313` for KMBA. Both selections evaluate the complete 21-value grid. All 45 jobs finish all 300 queries, giving 13,500 query sessions. The generated `summary.csv` includes precision and SD for every round and cutoff. `per_query_scores.csv` contains the corresponding individual scores. `precision_curves.png`, `standard_deviation_curves.png`, and `paper_comparison.png` visualize these results under the selected output directory.
+The generated `parameter_scores.csv` ranks all 263 evaluated settings and records their final precision and SD at each cutoff. `summary.csv` includes the selected curves for every feedback round, and `per_query_scores.csv` contains individual query scores. `parameter_grid.png` shows the MBA and KMBA grids at the selected widths. `precision_curves.png`, `standard_deviation_curves.png`, and `paper_comparison.png` visualize the selected results and paper comparison under the output directory.
+
+The retained run was checked against all 45 corresponding control jobs using the original dimension and graph configuration, whose per-query scores, feedback IDs, and fitted dimensions agree exactly. All checkpoint signatures, feedback labels, rank bounds, candidate objectives, and reported means and SDs pass verification. Fifteen selected query sessions also agree with fresh recomputation.
 
 All four learned methods improve on their common initial Euclidean precision. BDA has the highest final precision at all six cutoffs in this run. KMBA exceeds MBA and KDBDA at all six final cutoffs. The ordering differs from the target paper, which reports MBA outperforming BDA and KMBA as the strongest method overall.
 
-The feedback trajectories also differ by method. By round nine, the mean number of newly labeled positives is 32.63 for BDA and 22.01 for MBA. Their displayed-result precision includes these accumulated positives. Seven queries acquire no positive beyond the initial query throughout the nine rounds. Each learned method records 124 rounds without sufficient positive feedback for fitting and carries forward its preceding metric in those rounds.
+The feedback trajectories differ by method. By round nine, the mean number of newly labeled positives is 32.63 for BDA and 26.54 for MBA. Their displayed-result precision includes these accumulated positives. Seven queries acquire no positive beyond the initial query throughout the nine rounds. Each learned method records 124 rounds without sufficient positive feedback for fitting and carries forward its preceding metric in those rounds.
 
-This is an adapted partial reproduction on a balanced 100-category, 10,000-image collection. The target paper uses over 22,000 images and 100 concepts, and the overlap of images and labels is unverified. Possible contributors to the different numerical results and method ordering include database composition, query selection, image preprocessing, the explicit dimension and graph settings, shrinkage, and feedback-interface conventions.
+This is an adapted partial reproduction on a balanced 100-category, 10,000-image collection. The target paper uses over 22,000 images and 100 concepts, and the overlap of images and labels is unverified. Possible contributors to the different numerical results and method ordering include database composition, query selection, image preprocessing, the explicit dimension and graph grids, shrinkage, and feedback-interface conventions.
 
 ## Code and generated outputs
 
@@ -204,6 +219,6 @@ Each run writes dataset audits, parameter and version metadata, candidate scores
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-The 33 checks cover graph definitions, GED equivalence, trace-ratio optimization, sequence matching, bilinear projections, matrix update order, baseline temporal correlation, input handling, search aggregation, CBIR features, kernel scatters, feedback isolation, and checkpoint reuse.
+The 36 checks cover graph definitions, GED equivalence, trace-ratio optimization, sequence matching, bilinear projections, matrix update order, baseline temporal correlation, input handling, search aggregation, CBIR features, kernel scatters, feedback isolation, checkpoint reuse, method-specific parameter grids, per-job parameter application, and complete-job selection.
 
 The Python algorithms, data adapters, runners, and checks were implemented from scratch for this reproduction. NumPy and SciPy provide array operations, linear algebra, MAT-file reading, sparse matrices, and distances. Matplotlib provides figures and HSV conversion. Pillow decodes images. The MPCA package supplies the gait sample data and its preprocessing documentation. Its paper is Haiping Lu, K. N. Plataniotis, and A. N. Venetsanopoulos, *MPCA: Multilinear Principal Component Analysis of Tensor Objects*, IEEE Transactions on Neural Networks, 19(1), 18-39, 2008. The Corel-10K distributor credits Guang-Hai Liu and requests citation of Liu, Li, Zhang, and Xu, *Image retrieval based on micro-structure descriptor*, Pattern Recognition, 44(9), 2123-2133, 2011. This project extracts the target MFA paper's descriptors from those images. Retain the data providers' attribution and applicable licenses when obtaining or handling their packages.

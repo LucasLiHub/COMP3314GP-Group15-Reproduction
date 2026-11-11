@@ -136,7 +136,9 @@ def initialize_worker(feature_cache, distance_cache, labels, queries, settings):
 
 def run_job(job, output, experiment_signature):
     """Checkpoint completed queries atomically so interrupted jobs can resume."""
-    queries, settings = WORKER["queries"], WORKER["settings"]
+    queries = WORKER["queries"]
+    settings = {**WORKER["settings"],
+                **{field: job[field] for field in ["dimension", "k1", "k2"] if field in job}}
     query_count, rounds = len(queries), settings["rounds"]
     signature = hashlib.sha256(json.dumps({"experiment": experiment_signature, "job": job},
                                          sort_keys=True).encode()).hexdigest()
@@ -156,6 +158,8 @@ def run_job(job, output, experiment_signature):
             if str(saved["signature"]) != signature or not np.array_equal(saved["queries"], queries):
                 raise ValueError(f"The saved job {job['name']} belongs to another experiment.")
             completed = int(saved["completed_queries"])
+            if not 0 <= completed <= query_count:
+                raise ValueError(f"The saved job {job['name']} has an invalid completed-query count.")
             for field in result:
                 if saved[field].shape != result[field].shape:
                     raise ValueError(f"The saved job {job['name']} has incompatible result shapes.")

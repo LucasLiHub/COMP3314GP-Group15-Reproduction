@@ -14,7 +14,7 @@ from mfa.cbir_data import atomic_npz, image_features, load_corel_features
 from mfa.cbir_evaluation import WORKER, evaluate_query, initialize_worker, run_job
 from mfa.cbir_methods import biased_graphs, kdbda_projection, kmba_projection, linear_feedback_projection
 from mfa.methods import graph_scatter
-from run_cbir import collect_results
+from run_cbir import build_parameter_jobs, collect_results
 
 
 class CBIRRules(unittest.TestCase):
@@ -154,6 +154,58 @@ class CBIRRules(unittest.TestCase):
             self.assertEqual(selected["KMBA"]["kernel_index"], 0)
             final = next(row for row in summary if row["iteration"] == 1)
             self.assertEqual(final["mean_precision"], .5)
+
+    def test_parameter_jobs_include_only_applicable_parameters(self):
+        jobs = build_parameter_jobs(["Euclidean", "BDA", "MBA", "KDBDA", "KMBA"],
+                                    [2, 5], [1, 3], [5, 10], [14, 17], 1.)
+        self.assertEqual(len(jobs), 31)
+        self.assertEqual(len({job["name"] for job in jobs}), 31)
+        for job in jobs:
+            if job["method"] in ["BDA", "KDBDA", "Euclidean"]:
+                self.assertNotIn("k1", job)
+                self.assertNotIn("k2", job)
+            if job["method"] in ["BDA", "MBA", "Euclidean"]:
+                self.assertEqual(job["kernel_index"], -1)
+
+    def test_shared_bandwidth_candidates_select_one_complete_parameter_job(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "jobs").mkdir()
+            jobs = build_parameter_jobs(["MBA"], [2, 5], [1], [10], [-1], 1.)
+            for job, counts in zip(jobs, [[1, 0], [2, 1]]):
+                correct = np.zeros((2, 2, 1), dtype=np.int16)
+                correct[:, 1, 0] = counts
+                atomic_npz(root / "jobs" / f"{job['name']}.npz", correct=correct,
+                           completed_queries=2, queries=np.arange(2))
+            summary, selected = collect_results(root, jobs, 2, {"cutoffs": [2], "rounds": 1})
+            self.assertEqual(selected["MBA"]["dimension"], 5)
+            self.assertEqual(len(summary), 2)
+            self.assertTrue(all(row["job_name"] == selected["MBA"]["name"] for row in summary))
+            self.assertEqual(summary[-1]["mean_precision"], .75)
+
+    def test_job_parameters_override_worker_defaults_without_mutating_them(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "jobs").mkdir()
+            samples = np.column_stack([np.arange(20, dtype=float), np.sin(np.arange(20))])
+            labels = np.repeat([0, 1], [6, 14])
+            distances = cdist(samples, samples, "sqeuclidean")
+            np.savez(root / "features.npz", features=samples)
+            np.save(root / "distances.npy", distances)
+            settings = {"rounds": 2, "cutoffs": [2, 4], "feedback_pool": 8,
+                        "feedback_per_class": 1, "dimension": 2, "k1": 3, "k2": 10,
+                        "bda_shrinkage": .1, "rank_tolerance": 1e-10}
+            initialize_worker(root / "features.npz", root / "distances.npy", labels, [0], settings)
+            job = build_parameter_jobs(["MBA"], [1], [1], [5], [-1], 1.)[0]
+            run_job(job, root, "parameter-test")
+            expected = evaluate_query(samples, distances, labels, 0, "MBA", 0.,
+                                      {**settings, "dimension": 1, "k1": 1, "k2": 5})
+            with np.load(root / "jobs" / f"{job['name']}.npz", allow_pickle=False) as saved:
+                for field, values in expected.items():
+                    assert_array_equal(saved[field][0], values)
+                self.assertTrue(np.all(saved["dimensions"][saved["trained"]] == 1))
+            self.assertEqual(WORKER["settings"], settings)
+            WORKER.clear()
 
 
 if __name__ == "__main__":
