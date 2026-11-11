@@ -59,10 +59,16 @@ Run the seven methods with fixed parameters.
 .venv/Scripts/python.exe run_experiment.py --output results/fixed
 ```
 
-Reproduce the reported LDA, LPP, MFA-1, MFA-2, DATER, and half-cycle USF Baseline results.
+Reproduce the reported LDA, LPP, MFA-1, MFA-2, and half-cycle USF Baseline results.
 
 ```powershell
-.venv/Scripts/python.exe run_experiment.py --methods USFBaselineAdapted LDA LPP MFA1 MFA2 DATER --protocol paper-search --dimensions 10 30 50 --row-dimensions 10 20 --column-dimensions 4 8 --k1 1 2 3 --k2 50 100 --output results/comparison
+.venv/Scripts/python.exe run_experiment.py --methods USFBaselineAdapted LDA LPP MFA1 MFA2 --protocol paper-search --dimensions 10 30 50 --k1 1 2 3 --k2 50 100 --output results/comparison
+```
+
+Reproduce the reported DATER result.
+
+```powershell
+.venv/Scripts/python.exe run_experiment.py --methods DATER --protocol paper-search --row-dimensions 5 10 15 20 25 30 32 --column-dimensions 2 4 6 8 10 12 14 16 18 20 22 --max-iterations 10 --output results/dater
 ```
 
 Reproduce the reported MMFA result.
@@ -71,13 +77,13 @@ Reproduce the reported MMFA result.
 .venv/Scripts/python.exe search_mmfa.py --workers 4 --output results/mmfa
 ```
 
-The MMFA command evaluates row dimensions `{5, 10, 15, 20, 25, 30, 32}`, column dimensions `{2, 4, ..., 22}`, `k1` in `{1, 2, 3}`, `k2` in `{50, 100}`, and outer iterations 1-10. Each size pair has an independent optimization. The other learned methods use the smaller grids shown in the comparison command. Both commands use the same eligible probe recordings.
+DATER and MMFA evaluate the same 77 output-size pairs, with row dimensions `{5, 10, 15, 20, 25, 30, 32}`, column dimensions `{2, 4, ..., 22}`, and outer iterations 1-10. Each size pair has an independent optimization. MMFA additionally searches `k1` in `{1, 2, 3}` and `k2` in `{50, 100}`. DATER has 770 size-and-iteration configurations. MMFA has 4,620 size, graph, and iteration configurations. The other learned methods use the vector dimensions shown in the comparison command. All commands use the same eligible probe recordings.
 
 Use `--methods`, `--probes`, and the dimension arguments to select a smaller experiment. `--protocol fixed` uses one parameter setting and the final iterate. `--protocol paper-search` selects the highest score per probe and rank metric. An output directory is created for each run, so use a new `--output` path when repeating a command. Both entry points provide `--help`.
 
 ## Final results
 
-The reproduced scores below are the final pooled results on the 369 eligible queries. Parameters are selected separately for each probe and each rank metric using probe labels, following the target paper's reporting approach. These are probe-selected results. MMFA uses the size grid specified above.
+The reproduced scores below are the final pooled results on the 369 eligible queries. Parameters are selected separately for each probe and each rank metric using probe labels, following the target paper's reporting approach. These are probe-selected results. DATER and MMFA use the same size and iteration grids specified above.
 
 | Method | Reproduced Rank-1 | Reproduced Rank-5 | Paper Rank-1 | Paper Rank-5 |
 | --- | ---: | ---: | ---: | ---: |
@@ -86,7 +92,7 @@ The reproduced scores below are the final pooled results on the 369 eligible que
 | LPP | 35.50% | 59.62% | 49.7% | 70.2% |
 | MFA-1 | 47.15% | 68.29% | 52.4% | 72.5% |
 | MFA-2 | 50.14% | 68.83% | 55.0% | 75.4% |
-| DATER | 45.53% | 68.56% | 57.1% | 76.9% |
+| DATER | 47.97% | 71.27% | 57.1% | 76.9% |
 | MMFA | 50.14% | 69.92% | 59.9% | 79.9% |
 
 The paper columns quote Tables I-II for the original full database and probes A-L. Dataset version, spatial resolution, temporal averaging, eligible identities, probe coverage, and parameter-search extent contribute to the discrepancies. LPP also has the explicit neighborhood and heat-scale choices described below.
