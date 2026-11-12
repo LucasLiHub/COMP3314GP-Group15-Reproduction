@@ -39,6 +39,10 @@ def main():
     parser.add_argument("--k1", nargs="+", type=int, default=[1, 2, 3])
     parser.add_argument("--k2", nargs="+", type=int, default=[50, 100])
     parser.add_argument("--lpp-neighbors", nargs="+", type=int, default=[5, 7, 10])
+    parser.add_argument("--row-dimensions", nargs="+", type=int, default=list(range(5, 61, 5)))
+    parser.add_argument("--column-dimensions", nargs="+", type=int, default=list(range(2, 61, 2)))
+    parser.add_argument("--search-workers", type=int, default=4,
+                        help="Concurrent DATER/MMFA validation workers.")
     parser.add_argument("--max-iterations", type=int, default=10)
     parser.add_argument("--rank-tolerance", type=float, default=1e-10)
     parser.add_argument("--tolerance", type=float, default=1e-6)
@@ -46,10 +50,13 @@ def main():
     parser.add_argument("--inspect-only", action="store_true")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
-    for name in ["dimensions", "k1", "k2", "lpp_neighbors", "exclude_identities"]:
+    for name in ["dimensions", "k1", "k2", "lpp_neighbors", "exclude_identities",
+                 "row_dimensions", "column_dimensions"]:
         setattr(args, name, sorted(set(getattr(args, name))))
     args.methods = [method for method in METHODS if method in args.methods]
-    if (min(args.dimensions + args.k1 + args.k2 + args.lpp_neighbors + [args.workers, args.max_iterations]) < 1
+    if (min(args.dimensions + args.k1 + args.k2 + args.lpp_neighbors + args.row_dimensions +
+            args.column_dimensions + [args.workers, args.search_workers, args.max_iterations]) < 1
+            or max(args.row_dimensions + args.column_dimensions) > 64
             or not 1 <= args.threshold <= 255 or not 2 <= args.min_step <= args.max_step
             or args.seed < 0 or not 0 < args.rank_tolerance < 1 or args.tolerance < 0
             or not np.isfinite(args.tolerance) or any(value < 1 for value in args.exclude_identities)):
@@ -70,13 +77,14 @@ def main():
                                  args.threshold, args.min_step, args.max_step, args.workers)
     fitting_sources = ["run_casia_b.py", "casia_b/data.py", "casia_b/cycles.py",
                        "casia_b/evaluation.py", "casia_b/experiment.py", "mfa/methods.py",
-                       "mfa/evaluation.py"]
+                       "mfa/evaluation.py", "casia_b/matrix_experiment.py", "mfa/matrix_methods.py"]
     configuration = {"dataset_signature": audit["signature"],
                      "fitting_sources": {name: sha256((ROOT / name).read_bytes()).hexdigest()
                                          for name in fitting_sources},
                      "parameters": {name: getattr(args, name) for name in [
                          "methods", "dimensions", "k1", "k2", "lpp_neighbors", "max_iterations",
-                         "rank_tolerance", "tolerance", "seed", "inspect_only"]}}
+                         "rank_tolerance", "tolerance", "seed", "inspect_only",
+                         "row_dimensions", "column_dimensions"]}}
     signature = sha256(json.dumps(configuration, sort_keys=True).encode()).hexdigest()
     elapsed_before = 0.
     if args.resume:
@@ -91,6 +99,8 @@ def main():
               "matching": "Equation (9), median over probe cycles of minimum distance to all gallery cycles of an identity.",
               "scoring_unit": "Each probe recording is one independent identification query.",
               "parameter_policy": "One validation-selected configuration per method for both ranks and every test condition.",
+              "selection_ties": "Prefer smaller dimension, k1, k2, LPP neighborhood, iteration, row dimension, and column dimension.",
+              "search_workers": args.search_workers,
               "cycle_annotation": "Cycle boundaries and full periods are estimated from the supplied silhouettes.",
               "versions": {"python": platform.python_version(), "numpy": np.__version__,
                            "scipy": scipy.__version__, "matplotlib": matplotlib.__version__,

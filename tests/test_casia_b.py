@@ -4,6 +4,7 @@ from argparse import Namespace
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
@@ -13,8 +14,11 @@ from scipy.spatial.distance import cdist
 from casia_b.cycles import average_cycles, contiguous_runs
 from casia_b.data import CasiaSet, RECORDINGS, load_dataset, make_splits
 from casia_b.evaluation import identify_recordings
-from casia_b.experiment import prepare_space, selection_key, validate_job
+from casia_b.experiment import (fit_selected, load_model, model_arrays, parameter_jobs,
+                                prepare_space, selection_key, validate_job)
+from casia_b.matrix_experiment import validate_matrix_job
 from mfa.evaluation import identify
+from mfa.matrix_methods import MatrixDimensionError, iterate_dater
 from mfa.methods import graph_scatter
 
 
@@ -137,6 +141,65 @@ class CasiaRules(unittest.TestCase):
             _, third = load_dataset(root, cache, exclusions=(), min_step=3, max_step=8, workers=2)
             self.assertNotEqual(audit["signature"], third["signature"])
             self.assertNotEqual(audit["recording_manifest_sha256"], third["recording_manifest_sha256"])
+
+    def test_dater_mmfa_jobs_share_the_same_output_size_grid(self):
+        args = Namespace(methods=["DATER", "MMFA"], row_dimensions=[2, 3],
+                         column_dimensions=[2, 4], k1=[1, 2], k2=[2, 3])
+        jobs = parameter_jobs(args)
+        dater = [job for job in jobs if job["method"] == "DATER"]
+        mmfa = [job for job in jobs if job["method"] == "MMFA"]
+        self.assertEqual(len(dater), 4)
+        self.assertEqual(len(mmfa), 16)
+        self.assertEqual({(job["row_dimension"], job["column_dimension"]) for job in dater},
+                         {(job["row_dimension"], job["column_dimension"]) for job in mmfa})
+
+    def test_matrix_validation_uses_core_iterates_and_serializes_both_modes(self):
+        rng = np.random.default_rng(11)
+        centers = rng.normal(size=(3, 6, 5))
+        gallery = CasiaSet("Train", np.repeat(centers, 4, axis=0) + rng.normal(scale=.2, size=(12, 6, 5)),
+                           np.repeat([1, 2, 3], 4), np.repeat(["g1", "g2", "g3"], 4))
+        validation = CasiaSet("Validation", centers.copy(), np.array([1, 2, 3]), np.array(["v1", "v2", "v3"]))
+        with tempfile.TemporaryDirectory() as temporary:
+            for method in ["DATER", "MMFA"]:
+                job = {"name": method, "method": method, "row_dimension": 2,
+                       "column_dimension": 2, "k1": 0 if method == "DATER" else 1,
+                       "k2": 0 if method == "DATER" else 2}
+                path = Path(temporary) / f"{method}.npz"
+                result = validate_matrix_job(job, gallery, validation, 2, 1e-10, "test", path)
+                self.assertEqual(len(result["records"]), 2)
+                with np.load(path, allow_pickle=False) as saved:
+                    model = load_model(saved)
+                metrics, _, _ = identify_recordings(model.transform(gallery.features), gallery,
+                                                    model.transform(validation.features), validation)
+                self.assertEqual(metrics["correct_rank1"], result["best"]["correct_rank1"])
+                self.assertEqual(model.transform(gallery.features).shape, (12, 4))
+                restored = load_model(model_arrays(model))
+                assert_allclose(restored.transform(gallery.features), model.transform(gallery.features))
+                fresh, _ = fit_selected(result["best"], gallery, None, Namespace(rank_tolerance=1e-10))
+                assert_allclose(fresh.transform(gallery.features), model.transform(gallery.features), atol=1e-10)
+                self.assertEqual(result, validate_matrix_job(job, gallery, validation, 2, 1e-10, "test", path))
+                with self.assertRaises(ValueError):
+                    validate_matrix_job(job, gallery, validation, 2, 1e-10, "changed", path)
+
+    def test_later_matrix_rank_failure_keeps_completed_iterates(self):
+        rng = np.random.default_rng(13)
+        gallery = CasiaSet("Train", rng.normal(size=(12, 6, 5)), np.repeat([1, 2, 3], 4),
+                           np.repeat(["g1", "g2", "g3"], 4))
+        validation = CasiaSet("Validation", gallery.images[[0, 4, 8]], np.array([1, 2, 3]),
+                              np.array(["v1", "v2", "v3"]))
+        first = next(iterate_dater(gallery.images, gallery.labels, 2, 2, 1))
+        def failing_iterator(*args):
+            yield first
+            raise MatrixDimensionError("Synthetic second-iteration rank loss.")
+        job = {"name": "DATER", "method": "DATER", "row_dimension": 2,
+               "column_dimension": 2, "k1": 0, "k2": 0}
+        with tempfile.TemporaryDirectory() as temporary, patch(
+                "casia_b.matrix_experiment.iterate_dater", failing_iterator):
+            result = validate_matrix_job(job, gallery, validation, 2, 1e-10, "test",
+                                          Path(temporary) / "job.npz")
+        self.assertEqual(result["best"]["iteration"], 1)
+        self.assertEqual(len(result["records"]), 1)
+        self.assertEqual(result["skipped"][0]["completed_iterations"], 1)
 
 
 if __name__ == "__main__":

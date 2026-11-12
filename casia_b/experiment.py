@@ -8,12 +8,14 @@ from pathlib import Path
 import numpy as np
 from scipy.linalg import svd
 
+from mfa.matrix_methods import MatrixProjection
 from mfa.methods import (Projection, TraceRatioProblem, build_graphs, fit_lda, fit_lpp,
                          fit_mfa1, fit_pca, graph_scatter, iterate_mfa2)
 from .evaluation import identify_recordings
 
 
-METHODS = ["Euclidean", "LDA", "LPP", "MFA1", "MFA2"]
+METHODS = ["Euclidean", "LDA", "LPP", "MFA1", "MFA2", "DATER", "MMFA"]
+MATRIX_METHODS = ["DATER", "MMFA"]
 
 
 def write_json(path, value):
@@ -38,10 +40,23 @@ def save_archive(path, **arrays):
     temporary.replace(path)
 
 
+def model_arrays(model):
+    if isinstance(model, MatrixProjection):
+        return {"mean": model.mean, "rows": model.rows, "columns": model.columns}
+    return {"mean": model.mean, "matrix": model.matrix}
+
+
+def load_model(saved):
+    if "rows" in saved:
+        return MatrixProjection(saved["mean"].copy(), saved["rows"].copy(), saved["columns"].copy())
+    return Projection(saved["mean"].copy(), saved["matrix"].copy())
+
+
 def selection_key(record):
     """Use validation Rank-1, then Rank-5, then a deterministic smaller setting."""
     return (record["correct_rank1"], record["correct_rank5"], -record["dimension"],
-            -record["k1"], -record["k2"], -record["lpp_neighbors"], -record["iteration"])
+            -record["k1"], -record["k2"], -record["lpp_neighbors"], -record["iteration"],
+            -record.get("row_dimension", 0), -record.get("column_dimension", 0))
 
 
 def prepare_space(gallery, rank_tolerance):
@@ -77,6 +92,18 @@ def parameter_jobs(args):
     for method in METHODS:
         if method not in args.methods:
             continue
+        if method in MATRIX_METHODS:
+            graphs = [(0, 0)] if method == "DATER" else [
+                (k1, k2) for k1 in args.k1 for k2 in args.k2]
+            for k1, k2 in graphs:
+                for rows in args.row_dimensions:
+                    for columns in args.column_dimensions:
+                        name = f"{method}-r{rows}-c{columns}"
+                        if method == "MMFA":
+                            name += f"-k1-{k1}-k2-{k2}"
+                        jobs.append({"name": name, "method": method, "k1": k1, "k2": k2,
+                                     "row_dimension": rows, "column_dimension": columns})
+            continue
         if method == "LPP":
             jobs.extend({"name": f"LPP-n{neighbors}", "method": method, "lpp_neighbors": neighbors}
                         for neighbors in args.lpp_neighbors)
@@ -99,7 +126,7 @@ def validate_job(job, gallery, validation, space, args, signature, path):
     best, best_mean, best_matrix = None, np.empty(0), np.empty((0, 0))
     configuration = {"method": job["method"], "dimension": 0, "k1": job.get("k1", 0),
                      "k2": job.get("k2", 0), "lpp_neighbors": job.get("lpp_neighbors", 0),
-                     "iteration": 0}
+                     "iteration": 0, "row_dimension": 0, "column_dimension": 0}
     if job["method"] == "Euclidean":
         metrics, _, _ = identify_recordings(gallery.features, gallery, validation.features, validation)
         records.append({**configuration, "dimension": gallery.features.shape[1], **metrics})
@@ -160,6 +187,9 @@ def validate_job(job, gallery, validation, space, args, signature, path):
 def fit_selected(choice, gallery, space, args):
     """Refit one validation-selected setting using all four normal recordings."""
     method, dimension = choice["method"], choice["dimension"]
+    if method in MATRIX_METHODS:
+        from .matrix_experiment import fit_selected_matrix
+        return fit_selected_matrix(choice, gallery, args)
     coordinates, pca = space["coordinates"], space["pca"]
     diagnostics = {"sample_span_rank": coordinates.shape[1], "pca_dimension": pca.matrix.shape[1]}
     if method == "LDA":
@@ -189,6 +219,8 @@ def run_experiment(splits, audit, args, output, report):
     results, space = [], None
     jobs = parameter_jobs(args)
     for job in jobs:
+        if job["method"] in MATRIX_METHODS:
+            continue
         path = output / "jobs" / f"{job['name']}.npz"
         if job["method"] != "Euclidean" and not path.is_file() and space is None:
             space = prepare_space(gallery, args.rank_tolerance)
@@ -197,11 +229,19 @@ def run_experiment(splits, audit, args, output, report):
         results.append(validate_job(job, gallery, validation, space, args, signature, path))
         report["completed_validation_jobs"] = [result["job"]["name"] for result in results]
         write_json(output / "run.json", report)
+    matrix_jobs = [job for job in jobs if job["method"] in MATRIX_METHODS]
+    if matrix_jobs:
+        from .matrix_experiment import run_matrix_search
+        space = None
+        results.extend(run_matrix_search(matrix_jobs, gallery, validation, args, output, report))
     records = [record for result in results for record in result["records"]]
     write_csv(output / "validation_scores.csv", records)
     traces = [trace for result in results for trace in result["traces"]]
     if traces:
         write_csv(output / "trace_ratio.csv", traces)
+    matrix_iterations = [row for result in results for row in result.get("matrix_iterations", [])]
+    if matrix_iterations:
+        write_csv(output / "matrix_iterations.csv", matrix_iterations)
     write_json(output / "skipped_configurations.json", [item for result in results for item in result["skipped"]])
     selected = {}
     for method in args.methods:
@@ -227,15 +267,15 @@ def run_experiment(splits, audit, args, output, report):
             with np.load(model_path, allow_pickle=False) as saved:
                 if str(saved["signature"]) != signature or json.loads(str(saved["choice"])) != choice:
                     raise ValueError("The final projection belongs to another experiment.")
-                model = Projection(saved["mean"].copy(), saved["matrix"].copy())
+                model = load_model(saved)
                 final_diagnostics[method] = json.loads(str(saved["diagnostics"]))
         else:
-            if space is None:
+            if method not in MATRIX_METHODS and space is None:
                 space = prepare_space(final_gallery, args.rank_tolerance)
             model, diagnostics = fit_selected(choice, final_gallery, space, args)
             final_diagnostics[method] = diagnostics
             save_archive(model_path, signature=signature, choice=json.dumps(choice),
-                         mean=model.mean, matrix=model.matrix, diagnostics=json.dumps(diagnostics))
+                         diagnostics=json.dumps(diagnostics), **model_arrays(model))
         gallery_features = final_gallery.features if model is None else model.transform(final_gallery.features)
         method_rows, distance_arrays = [], {}
         for condition in ["NM", "BG", "CL"]:
@@ -266,6 +306,9 @@ def run_experiment(splits, audit, args, output, report):
     write_csv(output / "per_sequence_predictions.csv", predictions)
     write_json(output / "final_training.json", final_diagnostics)
     plot_experiment(splits, audit, records, summary, output)
+    if matrix_jobs:
+        from .matrix_experiment import plot_matrix_search
+        plot_matrix_search(records, selected, args, output)
     report["validation_candidates"] = len(records)
     report["test_recordings_per_method"] = sum(
         row["sequences"] for row in summary
@@ -293,24 +336,24 @@ def plot_experiment(splits, audit, validation_records, summary, output):
     figure.savefig(output / "accuracy.png", dpi=170)
     plt.close(figure)
 
-    figure, axes = plt.subplots(1, 2, figsize=(11, 4.5), layout="constrained")
-    for method in methods:
-        if method == "Euclidean":
-            continue
-        records = [row for row in validation_records if row["method"] == method]
-        dimensions = sorted({row["dimension"] for row in records})
-        for axis, rank in zip(axes, [1, 5]):
-            values = [100 * max(row[f"rank{rank}"] for row in records
-                                if row["dimension"] == dimension) for dimension in dimensions]
-            axis.plot(dimensions, values, marker="o", label=method)
-            axis.set_xlabel("Output dimension")
-            axis.set_ylabel(f"Validation Rank-{rank} (%)")
-            axis.set_ylim(0, 100)
-            axis.grid(alpha=.2)
-    axes[0].legend()
-    figure.suptitle("Best nm-04 validation accuracy at each dimension")
-    figure.savefig(output / "dimension_curves.png", dpi=170)
-    plt.close(figure)
+    vector_methods = [method for method in methods if method != "Euclidean" and method not in MATRIX_METHODS]
+    if vector_methods:
+        figure, axes = plt.subplots(1, 2, figsize=(11, 4.5), layout="constrained")
+        for method in vector_methods:
+            records = [row for row in validation_records if row["method"] == method]
+            dimensions = sorted({row["dimension"] for row in records})
+            for axis, rank in zip(axes, [1, 5]):
+                values = [100 * max(row[f"rank{rank}"] for row in records
+                                    if row["dimension"] == dimension) for dimension in dimensions]
+                axis.plot(dimensions, values, marker="o", label=method)
+                axis.set_xlabel("Output dimension")
+                axis.set_ylabel(f"Validation Rank-{rank} (%)")
+                axis.set_ylim(0, 100)
+                axis.grid(alpha=.2)
+        axes[0].legend()
+        figure.suptitle("Best nm-04 validation accuracy at each dimension")
+        figure.savefig(output / "dimension_curves.png", dpi=170)
+        plt.close(figure)
     plot_preprocessing(splits, audit, output)
 
 
