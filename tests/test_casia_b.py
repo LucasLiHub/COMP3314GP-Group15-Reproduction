@@ -13,10 +13,11 @@ from scipy.spatial.distance import cdist
 
 from casia_b.cycles import average_cycles, contiguous_runs
 from casia_b.data import CasiaSet, RECORDINGS, load_dataset, make_splits
-from casia_b.evaluation import identify_recordings
+from casia_b.evaluation import ProbeEvaluator, identify_recordings
 from casia_b.experiment import (fit_selected, load_model, model_arrays, parameter_jobs,
                                 prepare_space, selection_key, validate_job)
 from casia_b.matrix_experiment import validate_matrix_job
+from casia_b.probe_search import fit_probe_job, probe_key, selected_model
 from mfa.evaluation import identify
 from mfa.matrix_methods import MatrixDimensionError, iterate_dater
 from mfa.methods import graph_scatter
@@ -200,6 +201,63 @@ class CasiaRules(unittest.TestCase):
         self.assertEqual(result["best"]["iteration"], 1)
         self.assertEqual(len(result["records"]), 1)
         self.assertEqual(result["skipped"][0]["completed_iterations"], 1)
+
+    def test_batched_probe_scoring_matches_direct_distances_and_near_ties(self):
+        rng = np.random.default_rng(17)
+        labels = np.repeat(np.arange(1, 7), 2)
+        gallery = CasiaSet("Gallery", rng.normal(size=(12, 3, 4)), labels,
+                           np.repeat([f"g{value}" for value in range(1, 7)], 2))
+        probes = [CasiaSet(name, rng.normal(size=(12, 3, 4)), labels,
+                           np.repeat([f"{name}-{value}" for value in range(1, 7)], 2))
+                  for name in ["NM", "BG", "CL"]]
+        evaluator = ProbeEvaluator(gallery, probes)
+        for offset in [0., 1e8]:
+            scores, rechecks = evaluator.score_features(gallery.features + offset, evaluator.features + offset)
+            if offset:
+                self.assertGreater(rechecks, 0)
+            for probe in probes:
+                expected, _, _ = identify_recordings(gallery.features + offset, gallery,
+                                                      probe.features + offset, probe)
+                self.assertEqual(scores[probe.name], expected)
+
+    def test_probe_rank_selection_ignores_the_other_rank(self):
+        base = {"correct_rank1": 10, "correct_rank5": 12, "dimension": 10,
+                "k1": 1, "k2": 50, "lpp_neighbors": 0, "iteration": 1,
+                "row_dimension": 0, "column_dimension": 0}
+        larger = {**base, "dimension": 30, "correct_rank5": 15}
+        self.assertGreater(probe_key(base, 1), probe_key(larger, 1))
+        self.assertGreater(probe_key(larger, 5), probe_key(base, 5))
+
+    def test_probe_search_checkpoint_keeps_independent_models_for_each_rank(self):
+        rng = np.random.default_rng(19)
+        labels = np.repeat([1, 2, 3], 4)
+        gallery = CasiaSet("Gallery", rng.normal(size=(12, 6, 5)), labels,
+                           np.repeat(["g1", "g2", "g3"], 4))
+        probes = [CasiaSet(name, rng.normal(size=(3, 6, 5)), np.array([1, 2, 3]),
+                           np.array([f"{name}-1", f"{name}-2", f"{name}-3"])) for name in ["NM", "BG", "CL"]]
+        evaluator = ProbeEvaluator(gallery, probes)
+        args = Namespace(max_iterations=3, rank_tolerance=1e-10)
+        job = {"name": "DATER-r2-c2", "method": "DATER", "row_dimension": 2,
+               "column_dimension": 2, "k1": 0, "k2": 0}
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            (output / "jobs").mkdir()
+            path = output / "jobs" / f"{job['name']}.npz"
+            result = fit_probe_job(job, gallery, evaluator, args, "test", path)
+            self.assertEqual(len(result["records"]), 9)
+            self.assertEqual(len(result["best"]), 6)
+            self.assertEqual(result["training_cycles"], 12)
+            for probe in probes:
+                for rank in [1, 5]:
+                    choice = result["best"][f"{probe.name}-rank{rank}"]
+                    expected = max((row for row in result["records"] if row["probe"] == probe.name),
+                                   key=lambda row: probe_key(row, rank))
+                    self.assertEqual(choice, expected)
+                    model = selected_model(output, choice, "test")
+                    metrics, _, _ = identify_recordings(model.transform(gallery.features), gallery,
+                                                        model.transform(probe.features), probe)
+                    self.assertEqual(metrics[f"correct_rank{rank}"], choice[f"correct_rank{rank}"])
+            self.assertEqual(result, fit_probe_job(job, gallery, evaluator, args, "test", path))
 
 
 if __name__ == "__main__":

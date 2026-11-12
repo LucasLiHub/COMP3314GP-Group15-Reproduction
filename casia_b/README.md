@@ -2,7 +2,7 @@
 
 This experiment implements and evaluates the averaged-silhouette gait methods from Xu et al., *Marginal Fisher Analysis and Its Variants for Human Gait Recognition and Content-Based Image Retrieval*, IEEE TIP 16(11), 2811-2821, 2007, DOI `10.1109/TIP.2007.906769`, on the supplied CASIA-B distribution.
 
-The experiment uses registered identities shared by training and testing, the 90-degree view, and 64 by 64 silhouettes. Its methods are cycle-mean Euclidean matching, LDA, LPP, MFA-1, MFA-2, DATER, and MMFA. The target paper uses USF data with different resolutions, covariates, and parameter selection. This is a partial method reproduction on a replacement dataset.
+The experiment uses registered identities shared by training and testing, the 90-degree view, and 64 by 64 silhouettes. Its methods are cycle-mean Euclidean matching, LDA, LPP, MFA-1, MFA-2, DATER, and MMFA. The target paper uses USF data with different resolutions and covariates. This is a partial method reproduction on a replacement dataset.
 
 ## Code organization
 
@@ -11,8 +11,9 @@ run_casia_b.py          CASIA-B command-line entry point
 casia_b/data.py         PNG decoding, input audit, cached cycle means, recording splits
 casia_b/cycles.py       Period estimation and gap-aware cycle averaging
 casia_b/evaluation.py   Recording-level matching and identification
-casia_b/experiment.py   Validation search, gallery refitting, checkpoints, figures
-casia_b/matrix_experiment.py  Parallel DATER/MMFA grids and bilinear checkpoints
+casia_b/experiment.py   Shared utilities and optional validation protocol
+casia_b/matrix_experiment.py  Shared matrix helpers and optional validation search
+casia_b/probe_search.py  Full-gallery fitting and independent probe/rank selection
 casia_b/README.md       CASIA-B protocol and measured results
 tests/test_casia_b.py   CASIA-B regression checks
 mfa/methods.py         Shared LDA, LPP, MFA-1, and MFA-2 algorithms
@@ -56,134 +57,172 @@ Period lengths and boundaries are estimates from the supplied silhouettes. Exter
 
 The measured periods range from 20 to 32 frames. The 2,473 retained cycle means cover 60,224 frames. The other 12,882 frames belong to incomplete tails or intervals shorter than a period. Recording `096-cl-01-090` has a low-confidence 22-frame estimate, with correlation approximately 0.1154. The audit preserves this case for review.
 
-## Recording splits
+## Training and probe groups
 
-| Split | Recording types | Recordings | Cycle means |
+| Role | Recording types | Recordings | Cycle means |
 | --- | --- | ---: | ---: |
-| Training for selection | nm-01, nm-02, nm-03 | 369 | 747 |
-| Validation | nm-04 | 123 | 250 |
-| Final gallery and training | nm-01, nm-02, nm-03, nm-04 | 492 | 997 |
+| Training and gallery for every candidate | nm-01, nm-02, nm-03, nm-04 | 492 | 997 |
 | Probe NM | nm-05, nm-06 | 246 | 493 |
 | Probe BG | bg-01, bg-02 | 246 | 497 |
 | Probe CL | cl-01, cl-02 | 246 | 486 |
 
-Every split covers the same 123 identities. All cycles of a recording stay together. The two probe recordings of each identity are scored separately. The gallery/probe recording-type convention follows OpenGait's single-view gallery evaluator. [OpenGait evaluator](https://github.com/ShiqiYu/OpenGait/blob/master/opengait/evaluation/evaluator.py)
+Every group covers the same 123 identities. All cycles of a recording stay together. The two probe recordings of an identity are scored separately. The gallery/probe recording-type convention follows OpenGait's single-view gallery evaluator. [OpenGait evaluator](https://github.com/ShiqiYu/OpenGait/blob/master/opengait/evaluation/evaluator.py)
 
-This protocol evaluates enrolled-identity recognition at a fixed view. The commonly used 74/50 identity split and cross-view benchmark have their own training and evaluation protocols.
+This evaluates enrolled-identity recognition at a fixed view. The commonly used 74/50 identity split and cross-view benchmark have their own protocols.
 
-## Methods and parameter selection
+## Methods and candidate fitting
+
+Every candidate uses all four normal gallery recordings to fit its projection and any PCA, graph, or heat scale. The candidate projection is then scored on all three probe groups.
 
 - **Euclidean** applies Equation (9) to cycle-mean silhouettes.
-- **LDA** uses training-only 98%-variance PCA and sample-weighted within/between class scatters.
-- **LPP** uses training-only 98%-variance PCA, a symmetric nearest-neighbor heat-kernel graph, and ascending generalized eigenvalues. Its heat scale is the mean squared training graph-edge distance.
-- **MFA-1** uses the graphs from Equations (5)-(6), training-only 98%-variance PCA, and the Ratio Trace GED solution.
-- **MFA-2** follows Procedure 2 on the full positive graph-total-scatter support. Each dimension has a separate Trace Ratio optimization, with seed zero, up to ten updates, and projection-change tolerance `1e-6`.
-- **DATER** uses two-mode Fisher scatter projections and full identity initialization. Both mode updates use the complementary projection from the preceding outer iteration, following Figure 3 of the cited DATER source. [DATER source](https://mmlab.ie.cuhk.edu.hk/2005/01467312.pdf)
-- **MMFA** follows Procedure 1 and Equations (10)-(15). It updates the column projection using the previous row projection, then updates the row projection using the new column projection. Its sample graphs remain fixed throughout the optimization.
+- **LDA** uses gallery-only 98%-variance PCA and sample-weighted within/between class scatters.
+- **LPP** uses gallery-only 98%-variance PCA, a symmetric nearest-neighbor heat-kernel graph, and ascending generalized eigenvalues. Its heat scale is the mean squared gallery graph-edge distance.
+- **MFA-1** uses the graphs from Equations (5)-(6), gallery-only 98%-variance PCA, and the Ratio Trace GED solution.
+- **MFA-2** follows Procedure 2 on the positive graph-total-scatter support. Every requested dimension has an independent Trace Ratio optimization, seed zero, at most ten updates, and projection-change tolerance of 1e-6.
+- **DATER** uses two-mode Fisher scatters and full identity initialization. Both mode updates use the complementary projection from the preceding outer iteration. [DATER source](https://mmlab.ie.cuhk.edu.hk/2005/01467312.pdf)
+- **MMFA** follows Procedure 1 and Equations (10)-(15). It updates the column projection using the preceding row projection, then the row projection using the new column projection. Its sample graphs remain fixed.
 
-An orthonormal basis of the centered training-sample span reduces the eigensystem size while preserving sample distances and graph scatters on their support. PCA for LDA/LPP/MFA-1 is computed inside this span. MFA-2 uses its full support. Selected projections are lifted to the original 4,096 pixel coordinates. The relative numerical rank tolerance is `1e-10`.
+An orthonormal centered-gallery sample span reduces vector eigensystem size while preserving sample distances and graph scatters on their support. LDA/LPP/MFA-1 perform 98%-variance PCA inside that span. MFA-2 uses its full support. Saved vector projections are lifted to the original 4,096 pixel coordinates. DATER and MMFA operate directly on the cycle-mean matrices. The relative rank tolerance is 1e-10.
 
-The validation grid uses dimensions `{10, 30, 50, 70, 100}`, MFA positive-neighbor counts `{1, 2, 3}`, and per-class cross-label margin-pair counts `{50, 100}`. LPP searches `{5, 7, 10}` neighbors. Every feasible MFA-2 update is a candidate. Infeasible dimensions or graph settings are recorded explicitly. Some identities supply only three training cycles, so the `k1=3` settings exceed their available same-identity neighbors.
+The vector grid uses dimensions {10, 30, 50, 70, 100}, MFA positive-neighbor counts {1, 2, 3}, and per-class cross-label margin-pair counts {50, 100}. LPP searches {5, 7, 10} neighbors. All three k1 settings are feasible with the full gallery.
 
-DATER and MMFA both search row dimensions `{5, 10, ..., 60}` and column dimensions `{2, 4, ..., 60}`, giving 360 output-size pairs per graph setting. Every pair starts an independent optimization from full-size identity projections and evaluates updates 1-10. MMFA also searches the same six `{k1, k2}` combinations as the vector MFA methods. The matrix search comprises 360 DATER jobs and 2,160 MMFA jobs. A rank failure preserves completed iterates and records the first failed update. The matrix methods operate directly on the cycle-mean images.
+DATER and MMFA share row dimensions {5, 10, ..., 60} and column dimensions {2, 4, ..., 60}, giving 360 output-size pairs. Each pair starts an independent optimization and evaluates updates 1-10. MMFA also searches the six k1/k2 combinations. This gives 360 DATER jobs and 2,160 MMFA jobs. Infeasible mode ranks are recorded. Completed iterates preceding a later rank failure remain eligible.
 
-The completed seven-method run retains 14,487 feasible validation candidates in 2,537 job archives. DATER supplies 2,877 candidates, MMFA supplies 11,369, and the five vector methods supply 241. Requested column dimensions 50-60 exceed the available mode rank in these recordings. Infeasible graph/mode configurations and later-iteration rank failures are recorded in the generated skip report.
+## Probe-selected reporting
 
-One complete configuration per method maximizes validation Rank-1, then Rank-5. Further ties prefer smaller feature dimension, k1, k2, LPP neighborhood, iteration count, row dimension, and column dimension, in that order. A matrix feature dimension is the product of its row and column output dimensions. Refit that setting on all four normal gallery recordings and use it for both test ranks and all three conditions. The final training set computes its own PCA, graphs, and applicable heat scale.
+The default paper-search protocol follows the selection structure of the original Tables I-II.
 
-Matching follows Equation (9). Each probe cycle finds its minimum squared Euclidean distance to any gallery cycle of each identity. The median over that probe recording's cycles supplies one distance per identity. Sorted identities and stable sorting resolve exact ties. Rank-5 counts five distinct identities.
+1. Fit each candidate using nm-01 through nm-04.
+2. Compute recording-level Rank-1 and Rank-5 separately on NM, BG, and CL.
+3. Select the highest Rank-1 configuration independently for each method and probe group.
+4. Select the highest Rank-5 configuration independently for each method and probe group.
+5. Export each selected projection directly from its full-gallery candidate checkpoint.
 
-## Run
+The selection key uses the requested rank alone. Further ties prefer smaller feature dimension, k1, k2, LPP neighborhood, update number, row dimension, and column dimension, in that order. Matrix feature dimension is the product of the two mode dimensions.
+
+The same probe labels determine the selected settings and reported scores. A method can therefore have six selected configurations across the three groups and two rank metrics. Pooled scores sum the three selected correct counts for each rank and divide by 738 recordings. Each score and its complete parameter setting remain associated in the exported tables.
+
+## Matching and numerical scoring
+
+Matching follows Equation (9). Each probe cycle finds its minimum squared Euclidean distance to any gallery cycle of each identity. The median over that probe recording's cycles gives one distance per identity. Sorted identities and stable sorting resolve exact ties. Rank-5 counts five distinct identities.
+
+Search evaluation batches all probe cycles and uses BLAS squared distances. A conservative floating-point error bound screens the Rank-1 and Rank-5 boundaries. Ambiguous recording distances are recomputed with direct SciPy squared distances. Every exported selected score is recomputed using the direct-distance evaluator.
+
+## Run and resume
 
 Run commands from the repository root in PowerShell.
 
 ```powershell
 $env:OPENBLAS_NUM_THREADS = "1"
 $env:OMP_NUM_THREADS = "1"
-.venv/Scripts/python.exe run_casia_b.py --search-workers 4 --output results/casia-b-090-comparison
+.venv/Scripts/python.exe run_casia_b.py --protocol paper-search --search-workers 4 --output results/casia-b-090-paper-search
 ```
 
-Inspect inputs and generate cycle examples and period diagnostics.
+The default protocol is paper-search. Output defaults to results/casia-b-090-paper-search for view 090. Use --help for the grid and preprocessing arguments. --workers controls recording decoders, and --search-workers controls parallel matrix-fitting workers.
+
+A smaller run can use --dimensions 10 30 --row-dimensions 5 10 --column-dimensions 2 4 --k1 1 3 --k2 50 --max-iterations 2. Select methods with --methods.
+
+Resume with the same data, fitting code, and semantic arguments.
 
 ```powershell
-.venv/Scripts/python.exe run_casia_b.py --inspect-only --output results/casia-b-inspection-090
+.venv/Scripts/python.exe run_casia_b.py --protocol paper-search --search-workers 4 --output results/casia-b-090-paper-search --resume
 ```
 
-Use `--help` for grid and preprocessing options. For example, `--dimensions 10 30 50 --k1 1 2 --k2 50 100` chooses a smaller vector search. `--row-dimensions` and `--column-dimensions` set the matrix grids. `--workers` controls recording decoders, and `--search-workers` controls parallel matrix-fitting workers. Each worker reuses fixed MMFA graphs across size pairs. The default cycle cache is `results/casia-b-cache/cycles-090.npz`.
-
-Run the matrix methods alone with the full default size grid.
+The optional validation protocol trains on nm-01..03, selects a single setting per method using nm-04, and refits on nm-01..04. It has its own output directory.
 
 ```powershell
-.venv/Scripts/python.exe run_casia_b.py --methods DATER MMFA --search-workers 4 --output results/casia-b-matrices
+.venv/Scripts/python.exe run_casia_b.py --protocol validation --search-workers 4 --output results/casia-b-090-validation
 ```
 
-Completed validation jobs and final projection models are checkpointed atomically. Resume using the same experiment settings and input data.
+Inspect inputs and generate period diagnostics with --inspect-only and a new --output path. The default cycle cache is results/casia-b-cache/cycles-090.npz. Cache reuse checks ordered source paths, sizes, modification times, and preprocessing-code/settings signatures. The audit also retains recording content hashes.
 
-```powershell
-.venv/Scripts/python.exe run_casia_b.py --search-workers 4 --output results/casia-b-090-comparison --resume
-```
+## Final probe-selected results
 
-The cache stores recording content hashes. Cache reuse checks ordered relative paths, sizes, modification times, and preprocessing code/settings. Experiment signatures bind the dataset, fitting source files, and search arguments.
+The completed run fits 21,088 feasible candidate configurations and records 63,264 probe-group scores. All candidates use 492 gallery recordings and 997 cycle means. Each probe group contains 246 recordings. Rank-1 and Rank-5 use independently selected settings.
 
-## Final results
-
-Each test condition contains 246 independent probe recordings. Entries give Rank-1 / Rank-5 in percent.
+### Rank-1
 
 | Method | NM | BG | CL | Pooled |
 | --- | ---: | ---: | ---: | ---: |
-| Euclidean | 96.34 / 98.78 | 38.21 / 60.98 | 13.01 / 32.52 | 49.19 / 64.09 |
-| LDA | 99.59 / 100.00 | 54.88 / 78.86 | 20.33 / 41.46 | 58.27 / 73.44 |
-| LPP | 98.37 / 99.19 | 52.44 / 76.02 | 18.70 / 39.43 | 56.50 / 71.54 |
-| MFA-1 | 98.78 / 100.00 | 39.84 / 67.07 | 9.35 / 28.86 | 49.32 / 65.31 |
-| MFA-2 | 99.59 / 100.00 | 39.02 / 66.67 | 6.91 / 17.07 | 48.51 / 61.25 |
-| DATER | 95.12 / 98.78 | 20.73 / 39.84 | 8.54 / 17.07 | 41.46 / 51.90 |
-| MMFA | 95.93 / 98.78 | 52.44 / 73.17 | 10.57 / 21.54 | 52.98 / 64.50 |
+| Euclidean | 96.34% | 38.21% | 13.01% | 49.19% |
+| LDA | 99.59% | 61.79% | 27.64% | 63.01% |
+| LPP | 98.78% | 54.88% | 22.76% | 58.81% |
+| MFA-1 | 100.00% | 66.67% | 26.42% | 64.36% |
+| MFA-2 | 100.00% | 64.23% | 29.67% | 64.63% |
+| DATER | 99.19% | 61.38% | 32.11% | 64.23% |
+| MMFA | 99.19% | 73.17% | 36.18% | 69.51% |
 
-| Method | Selected output size | k1 | k2 | LPP neighbors | Update | Validation Rank-1 / Rank-5 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Euclidean | 4096 | - | - | - | - | 99.19 / 100.00 |
-| LDA | 30 | - | - | - | - | 100.00 / 100.00 |
-| LPP | 70 | - | - | 5 | - | 100.00 / 100.00 |
-| MFA-1 | 10 | 1 | 50 | - | - | 100.00 / 100.00 |
-| MFA-2 | 10 | 1 | 50 | - | 2 | 100.00 / 100.00 |
-| DATER | 10 x 2 = 20 | - | - | - | 5 | 100.00 / 100.00 |
-| MMFA | 5 x 4 = 20 | 1 | 50 | - | 3 | 100.00 / 100.00 |
+### Rank-5
 
-Matrix output sizes give row dimension times column dimension, followed by the flattened feature count. Both matrix checkpoints store the fitted mean and the two mode projections.
+| Method | NM | BG | CL | Pooled |
+| --- | ---: | ---: | ---: | ---: |
+| Euclidean | 98.78% | 60.98% | 32.52% | 64.09% |
+| LDA | 100.00% | 84.55% | 55.28% | 79.95% |
+| LPP | 99.19% | 78.05% | 42.28% | 73.17% |
+| MFA-1 | 100.00% | 88.21% | 50.00% | 79.40% |
+| MFA-2 | 100.00% | 85.77% | 54.07% | 79.95% |
+| DATER | 99.59% | 84.55% | 58.94% | 81.03% |
+| MMFA | 100.00% | 91.46% | 58.94% | 83.47% |
+
+### Selected configurations
+
+The Euclidean baseline uses all 4,096 original pixel coordinates in every group. The learned settings below give separate configurations for the two reported ranks. For matrix methods, size is row output dimension times column output dimension. The symbol t denotes the selected update.
+
+| Method | Probe | Rank-1 configuration | Rank-5 configuration |
+| --- | --- | --- | --- |
+| LDA | NM | d=30 | d=10 |
+| LDA | BG | d=50 | d=100 |
+| LDA | CL | d=100 | d=100 |
+| LPP | NM | d=50, neighbors=5 | d=30, neighbors=5 |
+| LPP | BG | d=100, neighbors=5 | d=100, neighbors=5 |
+| LPP | CL | d=100, neighbors=5 | d=100, neighbors=5 |
+| MFA-1 | NM | d=30, k1=1, k2=50 | d=10, k1=1, k2=50 |
+| MFA-1 | BG | d=100, k1=2, k2=50 | d=100, k1=1, k2=100 |
+| MFA-1 | CL | d=100, k1=2, k2=100 | d=70, k1=3, k2=100 |
+| MFA-2 | NM | d=10, k1=2, k2=50, t=5 | d=10, k1=1, k2=50, t=1 |
+| MFA-2 | BG | d=100, k1=2, k2=50, t=4 | d=100, k1=1, k2=50, t=4 |
+| MFA-2 | CL | d=100, k1=1, k2=50, t=9 | d=100, k1=2, k2=50, t=9 |
+| DATER | NM | 40 x 2, t=3 | 20 x 2, t=3 |
+| DATER | BG | 40 x 32, t=3 | 25 x 12, t=3 |
+| DATER | CL | 30 x 48, t=10 | 25 x 14, t=10 |
+| MMFA | NM | 10 x 4, k1=2, k2=50, t=3 | 10 x 2, k1=3, k2=100, t=1 |
+| MMFA | BG | 35 x 36, k1=2, k2=50, t=8 | 35 x 18, k1=2, k2=50, t=8 |
+| MMFA | CL | 40 x 40, k1=3, k2=100, t=8 | 40 x 40, k1=3, k2=100, t=8 |
 
 ### Interpretation and original-paper comparison
 
-LDA, LPP, MFA-1, and MFA-2 improve normal-condition Rank-1 over Euclidean cycle matching. LDA and MFA-2 each identify 245 of 246 NM recordings. LDA has the highest pooled performance, with 430 correct Rank-1 predictions among 738 test recordings. Bag and coat conditions reduce accuracy substantially.
+MMFA has the highest pooled Rank-1 and Rank-5 in this run. The Rank-1 ordering places MFA-2 above MFA-1, LDA, and LPP, while DATER also exceeds LDA. These directions agree with several comparisons in the target paper. Rank-5 differences vary, including equal pooled scores for LDA and MFA-2.
 
-Validation uses normal walking, so it provides little information about appearance changes from bags and coats. Many configurations achieve perfect validation accuracy. The deterministic tie rule selects the small 10-dimensional MFA settings, and MFA-2's second update. These choices are fixed before BG/CL scoring. The observed performance documents the difficulty of transferring a normal-condition selection rule to those covariates.
-
-The matrix grid also contains many perfect-validation settings. The declared tie rule selects 20-feature outputs for both DATER and MMFA. MMFA identifies 391 of 738 probes at Rank-1, compared with DATER's 306, and exceeds DATER by 11.52 percentage points. This agrees with the paper's MMFA-over-DATER comparison in this setting. DATER's overall performance and MMFA's position behind LDA/LPP illustrate the remaining differences from the paper's overall ranking.
+Each table entry is a probe-selected maximum within the documented grid. The group labels participate in selection. The fitted projections all use the same normal gallery. Separate choices across conditions and ranks explain the reported parameter differences.
 
 | Method | CASIA-B pooled Rank-1 / Rank-5 | Original USF paper Rank-1 / Rank-5 |
 | --- | ---: | ---: |
-| LDA | 58.27 / 73.44 | 50.0 / 69.5 |
-| LPP | 56.50 / 71.54 | 49.7 / 70.2 |
-| MFA-1 | 49.32 / 65.31 | 52.4 / 72.5 |
-| MFA-2 | 48.51 / 61.25 | 55.0 / 75.4 |
-| DATER | 41.46 / 51.90 | 57.1 / 76.9 |
-| MMFA | 52.98 / 64.50 | 59.9 / 79.9 |
+| LDA | 63.01 / 79.95 | 50.0 / 69.5 |
+| LPP | 58.81 / 73.17 | 49.7 / 70.2 |
+| MFA-1 | 64.36 / 79.40 | 52.4 / 72.5 |
+| MFA-2 | 64.63 / 79.95 | 55.0 / 75.4 |
+| DATER | 64.23 / 81.03 | 57.1 / 76.9 |
+| MMFA | 69.51 / 83.47 | 59.9 / 79.9 |
 
-The original USF values quote Tables I-II and supply context for the method ranking. Their probe sets, subjects, and difficulty differ. The original paper also selects settings per probe and rank, whereas this CASIA-B experiment uses one validation-selected setting per method. The numerical differences combine those protocol differences with the replacement data, estimated cycle boundaries, upstream image normalization, 64 by 64 resolution, and limited search grid. The original overall ordering of MFA above LDA/LPP has yet to be reproduced by this CASIA-B setting.
+The original values quote Tables I-II on the USF database and probes A-L. They provide context for the method ordering. CASIA-B uses different people, conditions, normalized image sizes, and estimated cycle boundaries. Its parameter grids and probe composition also differ. This experiment follows the paper's per-probe, per-rank selection structure on the replacement data.
+
 
 ## Output and verification
 
-- `dataset_report.json` records hashes, decoded formats, exclusions, gaps, period estimates, cycle boundaries, and splits.
-- `validation_scores.csv`, `trace_ratio.csv`, and `skipped_configurations.json` retain selection evidence and numerical diagnostics.
-- `matrix_iterations.csv` records each valid matrix update and its scatter energies. `matrix_dimension_profile.csv` selects one complete validation setting per output-size pair. `matrix_dimensions.png` shows their validation Rank-1 heatmaps, selected sizes, and infeasible cells.
-- `selected_parameters.json` identifies the complete selected settings. `models/` holds final gallery-trained projections.
-- `summary.csv` and `per_sequence_predictions.csv` give condition-level metrics and every recording's prediction/rank. `distances/` stores probe-to-identity distances with recording labels.
-- `accuracy.png` compares conditions. `dimension_curves.png` shows best validation accuracy by dimension. `silhouette_preview.png` and `period_diagnostics.png` visualize preprocessing.
-- `run.json` records source signatures, dependency versions, selection policy, and completion state.
+- candidate_scores.csv stores one row per candidate and probe group, including both rank metrics.
+- selected_parameters.json is indexed by method, probe, and rank. selected_parameters.csv gives the same 42 selection contexts as rows.
+- summary.csv records each reported score with its rank-specific parameters. per_sequence_predictions.csv includes the selected rank, source job, and candidate model identifier.
+- jobs/ checkpoints retain all candidate scores and each job's six locally best settings, with deduplicated full-gallery projections.
+- models/ stores the selected learned projections per probe and rank. distances/ includes all 42 selected probe-to-identity matrices.
+- trace_ratio.csv, matrix_iterations.csv, and skipped_configurations.json preserve numerical histories and failed mode sizes.
+- accuracy.png displays independently selected rank metrics. dimension_curves.png shows the best probe score at each vector dimension. matrix_rank1.png and matrix_rank5.png show rank-specific matrix-size profiles and selected cells.
+- matrix_dimension_profile.csv identifies one complete setting per method, probe, rank, and feasible matrix size.
+- run.json binds the experiment to input signatures, fitting sources, dependency versions, and the selection protocol. It records that probe labels participate in selection.
 
-The CASIA-B regression checks cover gap-aware cycle windows, two recordings of one identity, equation-(9) matching, split isolation, exact-span equivalence, validation projection checkpoints, deterministic selection, source-image cache invalidation, identical matrix size grids, bilinear model serialization/refitting, and partial-iteration rank failure recovery. Run all project checks with `.venv/Scripts/python.exe -m unittest discover -s tests -v`.
+The project regression suite covers recording isolation, gap-aware cycles, exact-span compression, bilinear checkpoints, partial-iteration recovery, independent probe/rank choices, and batched/direct distance agreement including near ties.
 
-The complete project suite has 47 passing regression checks. The generated `verification.json` records independent numerical checks of the retained run. Dataset preprocessing and the 241 vector validation candidates were checked against the earlier five-method run. All 17 vector job archives agree in their candidate scores and applicable projections.
+All 50 regression checks pass. An independent audit verifies all 2,537 jobs, all 63,264 candidate/probe rows, the 42 selected contexts, and all 10,332 selected-model recording predictions. It refits 30 distinct selected settings from the full gallery and recomputes 1,270,836 probe-to-identity distance entries using direct squared distances. All selected scores agree.
 
-Verification covered all 2,537 requested jobs, all 14,487 candidate records, 576 feasible method/output-size profiles, all 2,473 cycle bounds, and validation-only selection. Both selected matrix models were refitted on the selection-training recordings, and all six learned models were independently refitted on the final gallery. Recomputed distances agree for all 635,418 probe-to-identity entries, and all 5,166 recording predictions and pooled rank metrics agree. Resuming the completed search reproduced all 2,556 saved result/checkpoint artifacts compared byte for byte. The five preceding methods also reproduce their earlier test results exactly.
+The search records 60 DATER jobs and 360 MMFA jobs with no feasible candidate because of mode-rank limits. Another 59 matrix jobs retain valid updates before a later rank failure. The published maxima use the feasible candidates. Two near-cutoff search evaluations required direct-distance rechecking. A complete resume preserves all 2,624 checked checkpoint and numerical result artifacts byte for byte. The local verification.json records the audit counts and checks.
 
-Datasets, caches, models, and generated results use ignored directories. The loader, estimator, evaluator, runner, and checks are project implementations. OpenGait supplies a reference for split conventions. Obtain and handle CASIA-B data under its provider's terms.
+Datasets, caches, fitted models, and generated results use ignored directories. The loader, period estimator, evaluators, runners, and checks are project implementations. The shared algorithm sources serve both USF and CASIA-B. OpenGait supplies a reference for split conventions. Obtain and handle CASIA-B under its provider's terms.

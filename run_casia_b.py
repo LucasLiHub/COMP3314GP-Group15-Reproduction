@@ -26,7 +26,9 @@ from casia_b.experiment import METHODS, plot_preprocessing, run_experiment, writ
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data/CASIA-B")
-    parser.add_argument("--output", type=Path, default=ROOT / "results/casia-b-090")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--protocol", choices=["paper-search", "validation"], default="paper-search",
+                        help="Select separately per probe and rank, or use nm-04 validation.")
     parser.add_argument("--cache", type=Path, default=ROOT / "results/casia-b-cache/cycles-090.npz")
     parser.add_argument("--view", default="090", choices=[f"{value:03d}" for value in range(0, 181, 18)])
     parser.add_argument("--exclude-identities", nargs="*", type=int, default=[5])
@@ -61,7 +63,8 @@ def main():
             or args.seed < 0 or not 0 < args.rank_tolerance < 1 or args.tolerance < 0
             or not np.isfinite(args.tolerance) or any(value < 1 for value in args.exclude_identities)):
         parser.error("Counts, threshold, identity exclusions, and numerical settings are outside their valid ranges.")
-    output = args.output.resolve()
+    default_name = f"casia-b-{args.view}-{args.protocol}"
+    output = (args.output or ROOT / "results" / default_name).resolve()
     if args.resume:
         if not (output / "run.json").is_file():
             parser.error("Resuming requires an existing run.json.")
@@ -77,14 +80,15 @@ def main():
                                  args.threshold, args.min_step, args.max_step, args.workers)
     fitting_sources = ["run_casia_b.py", "casia_b/data.py", "casia_b/cycles.py",
                        "casia_b/evaluation.py", "casia_b/experiment.py", "mfa/methods.py",
-                       "mfa/evaluation.py", "casia_b/matrix_experiment.py", "mfa/matrix_methods.py"]
+                       "mfa/evaluation.py", "casia_b/matrix_experiment.py", "mfa/matrix_methods.py",
+                       "casia_b/probe_search.py"]
     configuration = {"dataset_signature": audit["signature"],
                      "fitting_sources": {name: sha256((ROOT / name).read_bytes()).hexdigest()
                                          for name in fitting_sources},
                      "parameters": {name: getattr(args, name) for name in [
                          "methods", "dimensions", "k1", "k2", "lpp_neighbors", "max_iterations",
                          "rank_tolerance", "tolerance", "seed", "inspect_only",
-                         "row_dimensions", "column_dimensions"]}}
+                         "row_dimensions", "column_dimensions", "protocol"]}}
     signature = sha256(json.dumps(configuration, sort_keys=True).encode()).hexdigest()
     elapsed_before = 0.
     if args.resume:
@@ -93,6 +97,7 @@ def main():
             parser.error("Data, preprocessing, fitting code, or experiment parameters differ from the saved run.")
         elapsed_before = previous.get("elapsed_seconds", 0.)
     report = {"status": "running", "signature": signature, "configuration": configuration,
+              "protocol": args.protocol,
               "scope": "Closed-set CASIA-B same-view verification of the paper's gait methods.",
               "view": args.view, "selection": "Train on nm-01..03; select on nm-04 by Rank-1, then Rank-5, then smaller parameters.",
               "final_training": "Refit each selected setting on nm-01..04; score nm-05..06, bg-01..02, cl-01..02.",
@@ -106,6 +111,15 @@ def main():
                            "scipy": scipy.__version__, "matplotlib": matplotlib.__version__,
                            "pillow": PIL.__version__},
               "elapsed_seconds": elapsed_before}
+    if args.protocol == "paper-search":
+        report.update(
+            selection="Fit every candidate on nm-01..04; maximize each probe group's Rank-1 and Rank-5 independently.",
+            final_training="All reported projections come from the full nm-01..04 candidate fitting stage.",
+            parameter_policy="Independent complete configurations per method, probe group, and reported rank.",
+            selection_ties="Prefer smaller dimension, k1, k2, LPP neighborhood, iteration, row dimension, and column dimension.",
+            selection_uses_probe_labels=True,
+            used_splits=["Gallery", "NM", "BG", "CL"],
+        )
     if args.resume and "validation_training" in previous:
         report["validation_training"] = previous["validation_training"]
     write_json(output / "run.json", report)
@@ -113,7 +127,11 @@ def main():
     try:
         print(f"Prepared {audit['recordings']} recordings, {audit['frames']} frames, {audit['cycle_means']} cycle means.", flush=True)
         if not args.inspect_only:
-            run_experiment(splits, audit, args, output, report)
+            if args.protocol == "paper-search":
+                from casia_b.probe_search import run_probe_search
+                run_probe_search(splits, audit, args, output, report)
+            else:
+                run_experiment(splits, audit, args, output, report)
         else:
             plot_preprocessing(splits, audit, output)
         report["status"] = "complete"

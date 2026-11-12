@@ -119,13 +119,15 @@ For continuous-recording evaluation, provide `Gal.npz` and the required `PrbA.np
 
 ## CASIA-B gait experiment
 
-The separate `run_casia_b.py` entry point evaluates Euclidean cycle matching, LDA, LPP, MFA-1, MFA-2, DATER, and MMFA on the supplied 90-degree CASIA-B silhouettes. Data loading, period estimation, recording-level scoring, and validation selection live in `casia_b/`. The numerical subspace methods are shared through `mfa/methods.py` and `mfa/matrix_methods.py`. The dedicated `casia_b/matrix_experiment.py` module runs the parallel matrix search.
+The separate run_casia_b.py entry point evaluates Euclidean cycle matching, LDA, LPP, MFA-1, MFA-2, DATER, and MMFA on 123 eligible identities at 90 degrees. Every candidate trains on nm-01..04. NM uses nm-05..06, BG uses bg-01..02, and CL uses cl-01..02.
+
+The default paper-search protocol selects settings independently for each probe group and each reported rank, following the reporting structure of Tables I-II. The reported scores use probe labels for parameter selection. Pooled results aggregate the probe-specific maxima. The completed run fits 21,088 feasible configurations. MMFA reports pooled Rank-1/Rank-5 of 69.51%/83.47%, MFA-2 reports 64.63%/79.95%, and DATER reports 64.23%/81.03%.
 
 ```powershell
-.venv/Scripts/python.exe run_casia_b.py --search-workers 4 --output results/casia-b-090-comparison
+.venv/Scripts/python.exe run_casia_b.py --protocol paper-search --search-workers 4 --output results/casia-b-090-paper-search
 ```
 
-The experiment uses 123 identities after excluding identity `005` for incomplete input recordings. It selects parameters on `nm-04` with `nm-01..03` for training, then refits on `nm-01..04` and evaluates NM, BG, and CL recordings independently. The seven-method search evaluates 14,487 feasible validation candidates. DATER and MMFA use the same 360 output-size pairs and updates 1-10. Their pooled Rank-1/Rank-5 results are 41.46%/51.90% and 52.98%/64.50%, respectively. LDA leads this CASIA-B setting at 58.27%/73.44%. [CASIA-B protocol and full results](casia_b/README.md)
+CASIA-B data handling and experiment protocols live in casia_b/. The shared algorithms are in mfa/methods.py and mfa/matrix_methods.py. The dedicated casia_b/probe_search.py module handles full-gallery candidate fitting, probe/rank selection, and checkpoints. The validation protocol is available through --protocol validation. [CASIA-B protocol and final results](casia_b/README.md)
 
 ## Content-based image retrieval
 
@@ -231,6 +233,6 @@ Each run writes dataset audits, parameter and version metadata, candidate scores
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-The 47 checks cover graph definitions, GED equivalence, trace-ratio optimization, sequence matching, bilinear projections, matrix update order, baseline temporal correlation, input handling, search aggregation, CBIR features, kernel scatters, feedback isolation, checkpoint reuse, method-specific parameter grids, per-job parameter application, complete-job selection, CASIA-B cycle boundaries, recording isolation, exact sample-span compression, source-image cache validation, identical matrix size grids, bilinear checkpoints, and partial-iteration failure recovery.
+The 50 checks cover graph definitions, GED equivalence, trace-ratio optimization, sequence matching, bilinear projections, matrix update order, baseline temporal correlation, input handling, search aggregation, CBIR features, kernel scatters, feedback isolation, checkpoint reuse, method-specific parameter grids, per-job parameter application, complete-job selection, CASIA-B cycle boundaries, recording isolation, exact sample-span compression, source-image cache validation, identical matrix size grids, bilinear checkpoints, partial-iteration failure recovery, independent probe/rank selection, and batched/direct score agreement.
 
 The Python algorithms, data adapters, runners, and checks were implemented from scratch for this reproduction. NumPy and SciPy provide array operations, linear algebra, MAT-file reading, sparse matrices, and distances. Matplotlib provides figures and HSV conversion. Pillow decodes images. The MPCA package supplies the gait sample data and its preprocessing documentation. Its paper is Haiping Lu, K. N. Plataniotis, and A. N. Venetsanopoulos, *MPCA: Multilinear Principal Component Analysis of Tensor Objects*, IEEE Transactions on Neural Networks, 19(1), 18-39, 2008. The Corel-10K distributor credits Guang-Hai Liu and requests citation of Liu, Li, Zhang, and Xu, *Image retrieval based on micro-structure descriptor*, Pattern Recognition, 44(9), 2123-2133, 2011. This project extracts the target MFA paper's descriptors from those images. Retain the data providers' attribution and applicable licenses when obtaining or handling their packages.
