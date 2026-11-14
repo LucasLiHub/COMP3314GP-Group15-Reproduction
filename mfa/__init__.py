@@ -1,2 +1,2 @@
-"""From-scratch methods for the adapted USF gait experiment."""
+"""From-scratch numerical methods for CASIA-B gait recognition and image retrieval."""
 

@@ -1,36 +1,10 @@
 # COMP3314 Group 15 - MFA Reproduction
 
-From-scratch Python implementations of the paper's gait recognition and content-based image retrieval experiments for a COMP3314 group project. The gait methods are USF silhouette matching, LDA, LPP, MFA-1, MFA-2, DATER, and MMFA. The retrieval methods are Euclidean matching, BDA, MBA, KDBDA, and KMBA.
+From-scratch Python implementations of CASIA-B gait recognition and Corel-10K content-based image retrieval for a COMP3314 group project. The gait methods are cycle-mean Euclidean matching, LDA, LPP, MFA-1, MFA-2, DATER, and MMFA. The retrieval methods are Euclidean matching, BDA, MBA, KDBDA, and KMBA.
 
 ## Paper
 
 Dong Xu, Shuicheng Yan, Dacheng Tao, Stephen Lin, and Hong-Jiang Zhang. *Marginal Fisher Analysis and Its Variants for Human Gait Recognition and Content-Based Image Retrieval*. IEEE Transactions on Image Processing, 16(11), 2811-2821, 2007. DOI `10.1109/TIP.2007.906769`. [Publication](https://doi.org/10.1109/TIP.2007.906769)
-
-## USF data and scope
-
-The experiments use the small USF v1.7 release distributed with Haiping Lu's MPCA package. The gallery contains 731 samples from 71 identities. Each sample is a binary `32 x 22 x 10` normalized half-cycle tensor. Averaging its time axis produces a 32 by 22 mean silhouette for the learned subspace methods.
-
-Probe sets A-G provide 369 eligible recording-level queries after excluding 131 segments with identity label zero. Each positive identity identifies one recording within each split. Accuracy is pooled by counting correct recording-level predictions across the probe sets.
-
-This is an adapted partial reproduction. The target paper evaluates 122 identities and probes A-L using 128 by 88 silhouettes averaged over complete gait cycles. The current experiments use the available normalized half cycles and lower spatial resolution. USF Baseline is evaluated on the supplied half-cycle windows. Its continuous-recording matcher is also implemented and verified with synthetic ordered sequences.
-
-### Obtain the data
-
-Download the MPCA sample package from its original distribution and place the gait MAT files in the layout below. The package README and included MPCA paper describe the source preprocessing. [MPCA package](https://www.mathworks.com/matlabcentral/fileexchange/26168-multilinear-principal-component-analysis-mpca)
-
-```text
-data/MPCACodes/USFGait17_32x22x10/
-    Gal.mat
-    PrbA.mat
-    PrbB.mat
-    PrbC.mat
-    PrbD.mat
-    PrbE.mat
-    PrbF.mat
-    PrbG.mat
-```
-
-Each MAT file must contain `fea3D` with shape `(height, width, time, samples)` and `gnd` with one identity label per sample. The loader validates binary values, dimensions, identity coverage, and segment counts. It records file hashes and the label-zero exclusions in the generated dataset report.
 
 ## Setup
 
@@ -45,89 +19,31 @@ $env:OMP_NUM_THREADS = "1"
 
 On macOS or Linux, use `.venv/bin/python` for the Python commands and set the corresponding environment variables in your shell.
 
-## Run the USF gait experiments
-
-Inspect the input files and create a silhouette preview.
-
-```powershell
-.venv/Scripts/python.exe run_experiment.py --inspect-only --output results/inspection
-```
-
-Run the seven methods with fixed parameters.
-
-```powershell
-.venv/Scripts/python.exe run_experiment.py --output results/fixed
-```
-
-Reproduce the reported LDA, LPP, MFA-1, MFA-2, and half-cycle USF Baseline results.
-
-```powershell
-.venv/Scripts/python.exe run_experiment.py --methods USFBaselineAdapted LDA LPP MFA1 MFA2 --protocol paper-search --dimensions 10 30 50 --k1 1 2 3 --k2 50 100 --output results/comparison
-```
-
-Reproduce the reported DATER result.
-
-```powershell
-.venv/Scripts/python.exe run_experiment.py --methods DATER --protocol paper-search --row-dimensions 5 10 15 20 25 30 32 --column-dimensions 2 4 6 8 10 12 14 16 18 20 22 --max-iterations 10 --output results/dater
-```
-
-Reproduce the reported MMFA result.
-
-```powershell
-.venv/Scripts/python.exe search_mmfa.py --workers 4 --output results/mmfa
-```
-
-DATER and MMFA evaluate the same 77 output-size pairs, with row dimensions `{5, 10, 15, 20, 25, 30, 32}`, column dimensions `{2, 4, ..., 22}`, and outer iterations 1-10. Each size pair has an independent optimization. MMFA additionally searches `k1` in `{1, 2, 3}` and `k2` in `{50, 100}`. DATER has 770 size-and-iteration configurations. MMFA has 4,620 size, graph, and iteration configurations. The other learned methods use the vector dimensions shown in the comparison command. All commands use the same eligible probe recordings.
-
-Use `--methods`, `--probes`, and the dimension arguments to select a smaller experiment. `--protocol fixed` uses one parameter setting and the final iterate. `--protocol paper-search` selects the highest score per probe and rank metric. An output directory is created for each run, so use a new `--output` path when repeating a command. Both entry points provide `--help`.
-
-## USF gait results
-
-The reproduced scores below are the final pooled results on the 369 eligible queries. Parameters are selected separately for each probe and each rank metric using probe labels, following the target paper's reporting approach. These are probe-selected results. DATER and MMFA use the same size and iteration grids specified above.
-
-| Method | Reproduced Rank-1 | Reproduced Rank-5 | Paper Rank-1 | Paper Rank-5 |
-| --- | ---: | ---: | ---: | ---: |
-| USF Baseline, half-cycle adaptation | 36.59% | 57.72% | 41.0% | 64.5% |
-| LDA | 43.90% | 65.85% | 50.0% | 69.5% |
-| LPP | 35.50% | 59.62% | 49.7% | 70.2% |
-| MFA-1 | 47.15% | 68.29% | 52.4% | 72.5% |
-| MFA-2 | 50.14% | 68.83% | 55.0% | 75.4% |
-| DATER | 47.97% | 71.27% | 57.1% | 76.9% |
-| MMFA | 50.14% | 69.92% | 59.9% | 79.9% |
-
-The paper columns quote Tables I-II for the original full database and probes A-L. Dataset version, spatial resolution, temporal averaging, eligible identities, probe coverage, and parameter-search extent contribute to the discrepancies. LPP also has the explicit neighborhood and heat-scale choices described below.
-
-## Method correspondence
-
-- **MFA-1** uses the intrinsic and penalty graphs from Equations (5)-(6), gallery-only 98%-variance PCA, and the Ratio Trace generalized eigenproblem. The penalty graph selects the closest cross-class pairs for each class.
-- **MFA-2** follows Procedure 2 and Equations (19)-(20), using the unwhitened positive eigenspace of the graph total scatter and a separate trace-ratio optimization for every target dimension.
-- **LDA** uses 98%-variance PCA followed by sample-weighted within-class and between-class Fisher scatters.
-- **LPP** uses 98%-variance PCA, an unsupervised symmetric nearest-neighbor heat-kernel graph, and ascending generalized eigenvalues. The target paper leaves its neighborhood and heat scale unspecified. The implemented choices are 7 neighbors and the mean squared gallery edge distance for the heat scale, approximately `12.2988022151` on this gallery. Both are configurable. [LPP source](https://people.engr.tamu.edu/rgutier/web_courses/cpsc689_s07/he2005laplacianfaces.pdf)
-- **DATER** implements the two-mode matrix formulation from Figure 3 of the cited DATER paper. Both projections are updated from the preceding outer iteration's complementary projection, starting from full-size identity matrices. [DATER source](https://mmlab.ie.cuhk.edu.hk/2005/01467312.pdf)
-- **MMFA** follows Procedure 1 and Equations (10)-(15). It first updates the column projection using the preceding row projection, then updates the row projection using the new column projection. The sample graphs stay fixed.
-- **USF Baseline** implements Tanimoto frame similarity, sliding temporal correlation, and median aggregation from Equations (3)-(5) of the cited baseline paper. `USFBaselineAdapted` evaluates the available normalized half-cycle windows using foreground value zero. [Baseline source](https://academicweb.nd.edu/~kwb/Sarkar_Phillips_EtAl_PAMI_2005.pdf)
-
-The learned methods use the directional median-of-minimum squared Euclidean sequence distance in Equation (9). Numerical defaults are a relative rank threshold of `1e-10` and unit-Euclidean generalized eigenvectors. The GED solver removes the common null space and retains zero-within-scatter discriminant directions. MFA-2 initializes a column-orthonormal projection with seed zero and uses a projection-change tolerance of `1e-6`. Run metadata records these settings and dependency versions.
-
-### Ordered USF Baseline input
-
-For continuous-recording evaluation, provide `Gal.npz` and the required `PrbA.npz` through `PrbG.npz` under a directory passed to `--baseline-sequences`. Each file contains binary `frames` with shape `(total_frames, height, width)`, integer recording `offsets` of length `recordings + 1`, and unique positive recording `labels` matching the eligible MAT split. Probe files also contain positive integer `periods`, one per recording. Gallery periods are optional.
-
-```powershell
-.venv/Scripts/python.exe run_experiment.py --methods USFBaseline --baseline-sequences path/to/ordered-recordings --foreground-value 1 --output results/ordered-baseline
-```
-
 ## CASIA-B gait experiment
 
-The separate run_casia_b.py entry point evaluates Euclidean cycle matching, LDA, LPP, MFA-1, MFA-2, DATER, and MMFA on 123 eligible identities at 90 degrees. Every candidate trains on nm-01..04. NM uses nm-05..06, BG uses bg-01..02, and CL uses cl-01..02.
+The run_casia_b.py entry point evaluates seven gait methods on 123 eligible identities at 90 degrees using 64 by 64 silhouettes. Identity 005 is excluded by the documented input-quality rule. The experiment estimates full gait cycles and averages each cycle into one silhouette. This is a partial method reproduction on CASIA-B. The target paper uses USF data with different people, image sizes, and conditions.
 
-The default paper-search protocol selects settings independently for each probe group and each reported rank, following the reporting structure of Tables I-II. The reported scores use probe labels for parameter selection. Pooled results aggregate the probe-specific maxima. The completed run fits 21,088 feasible configurations. MMFA reports pooled Rank-1/Rank-5 of 69.51%/83.47%, MFA-2 reports 64.63%/79.95%, and DATER reports 64.23%/81.03%.
+Every candidate trains on nm-01..04. NM uses nm-05..06, BG uses bg-01..02, and CL uses cl-01..02. The default paper-search protocol selects settings independently for each probe group and each reported rank, following the reporting structure of Tables I-II. The reported scores use probe labels for parameter selection. Pooled results aggregate the probe-specific maxima.
+
+Place the silhouette recordings under data/CASIA-B/ with identity, recording-type, and view subdirectories. The dedicated experiment README specifies the complete input layout, preprocessing rules, candidate grids, method equations, and selected settings. [CASIA-B protocol and final results](casia_b/README.md)
 
 ```powershell
 .venv/Scripts/python.exe run_casia_b.py --protocol paper-search --search-workers 4 --output results/casia-b-090-paper-search
 ```
 
-CASIA-B data handling and experiment protocols live in casia_b/. The shared algorithms are in mfa/methods.py and mfa/matrix_methods.py. The dedicated casia_b/probe_search.py module handles full-gallery candidate fitting, probe/rank selection, and checkpoints. The validation protocol is available through --protocol validation. [CASIA-B protocol and final results](casia_b/README.md)
+The completed run fits 21,088 feasible configurations and records 63,264 probe-group scores. Each candidate uses 492 gallery recordings and 997 cycle means. Each probe group contains 246 recording-level queries. The table reports independently selected Rank-1 / Rank-5 percentages.
+
+| Method | NM | BG | CL | Pooled |
+| --- | ---: | ---: | ---: | ---: |
+| Euclidean | 96.34 / 98.78 | 38.21 / 60.98 | 13.01 / 32.52 | 49.19 / 64.09 |
+| LDA | 99.59 / 100.00 | 61.79 / 84.55 | 27.64 / 55.28 | 63.01 / 79.95 |
+| LPP | 98.78 / 99.19 | 54.88 / 78.05 | 22.76 / 42.28 | 58.81 / 73.17 |
+| MFA-1 | 100.00 / 100.00 | 66.67 / 88.21 | 26.42 / 50.00 | 64.36 / 79.40 |
+| MFA-2 | 100.00 / 100.00 | 64.23 / 85.77 | 29.67 / 54.07 | 64.63 / 79.95 |
+| DATER | 99.19 / 99.59 | 61.38 / 84.55 | 32.11 / 58.94 | 64.23 / 81.03 |
+| MMFA | 99.19 / 100.00 | 73.17 / 91.46 | 36.18 / 58.94 | 69.51 / 83.47 |
+
+Use --resume with the same command to reuse completed checkpoints. The optional validation protocol is available through --protocol validation and uses nm-04 for parameter selection. Both protocols operate on CASIA-B. The dedicated README describes their selection rules and output files.
 
 ## Content-based image retrieval
 
@@ -211,21 +127,41 @@ The feedback trajectories differ by method. By round nine, the mean number of ne
 
 This is an adapted partial reproduction on a balanced 100-category, 10,000-image collection. The target paper uses over 22,000 images and 100 concepts, and the overlap of images and labels is unverified. Possible contributors to the different numerical results and method ordering include database composition, query selection, image preprocessing, the explicit dimension and graph grids, shrinkage, and feedback-interface conventions.
 
-## Code and generated outputs
+## Project structure
 
 ```text
-mfa/                 Algorithms, data loading, and sequence evaluation
-tests/               Numerical and paper-specific regression checks
-run_experiment.py    Main experiment entry point
-search_mmfa.py       Parallel MMFA search and result aggregation
-run_cbir.py          CBIR feature extraction, feedback, kernel search, and comparison
-run_casia_b.py       CASIA-B same-view gait experiment
-casia_b/             CASIA-B data, period estimation, validation, and recording scoring
-references/          Approximate readings of the paper's CBIR figures
-requirements.txt     Pinned Python dependencies
+README.md                      Project overview, setup, run commands, and final results
+requirements.txt               Pinned Python dependencies
+.gitignore                     Local data, generated outputs, environments, and credential exclusions
+run_casia_b.py                 CASIA-B inspection, search, evaluation, and resume entry point
+run_cbir.py                    Corel-10K features, relevance feedback, tuning, and result export
+casia_b/
+    README.md                  Detailed gait protocol, equations, selected parameters, and results
+    __init__.py                CASIA-B package definition
+    data.py                    PNG audit, decoding, cycle cache, and recording-level splits
+    cycles.py                  Period estimation and gap-aware cycle averaging
+    evaluation.py              Recording-level matching and batched probe scoring
+    experiment.py              Shared fitting/checkpoint helpers and optional validation protocol
+    matrix_experiment.py       Matrix fitting helpers and optional DATER/MMFA validation search
+    probe_search.py            Full-gallery candidates and independent probe/rank parameter selection
+mfa/
+    __init__.py                Numerical methods package definition
+    methods.py                 PCA, graph construction, GED, LDA, LPP, MFA-1, and MFA-2
+    matrix_methods.py          Bilinear projections and DATER/MMFA iteration equations
+    evaluation.py              Equation-(9) reference matching and closed-set rank metrics
+    cbir_data.py               Corel image audit, 285-dimensional descriptors, and feature cache
+    cbir_methods.py            BDA, MBA, KDBDA, KMBA, and kernel projection routines
+    cbir_evaluation.py         Feedback simulation, retrieval scoring, and resumable query jobs
+references/
+    cbir_paper_reference.csv    Approximate precision and SD readings from the paper's CBIR figures
+tests/
+    test_core.py               Common graph, eigensolver, trace-ratio, and matching checks
+    test_comparisons.py        LPP equations, bilinear geometry, and DATER/MMFA update checks
+    test_casia_b.py            CASIA-B input, cycle, split, search, checkpoint, and scoring checks
+    test_cbir.py               Descriptor, kernel, feedback, parameter-search, and resume checks
 ```
 
-Each run writes dataset audits, parameter and version metadata, candidate scores, selected results, and applicable plots under its output directory. The repository's ignore rules cover datasets, run outputs, environments, caches, logs, and local credential files. Source code, tests, dependency declarations, and this README form the versioned project.
+Each run writes dataset audits, parameter and version metadata, candidate scores, selected results, and applicable plots under its output directory. Local data belongs under data/, and generated results and caches belong under results/. The repository's ignore rules cover these directories, environments, logs, and credential files. Source code, tests, reference readings, dependency declarations, and English documentation form the versioned project.
 
 ## Verification and attribution
 
@@ -233,6 +169,6 @@ Each run writes dataset audits, parameter and version metadata, candidate scores
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-The 50 checks cover graph definitions, GED equivalence, trace-ratio optimization, sequence matching, bilinear projections, matrix update order, baseline temporal correlation, input handling, search aggregation, CBIR features, kernel scatters, feedback isolation, checkpoint reuse, method-specific parameter grids, per-job parameter application, complete-job selection, CASIA-B cycle boundaries, recording isolation, exact sample-span compression, source-image cache validation, identical matrix size grids, bilinear checkpoints, partial-iteration failure recovery, independent probe/rank selection, and batched/direct score agreement.
+The 40 checks cover graph definitions, GED equivalence, trace-ratio optimization, sequence matching, bilinear projections, matrix update order, CASIA-B cycle boundaries, recording isolation, exact sample-span compression, source-image cache validation, identical matrix size grids, bilinear checkpoints, partial-iteration recovery, independent probe/rank selection, batched/direct score agreement, CBIR descriptors, kernel scatters, feedback isolation, parameter application, complete-job selection, and checkpoint reuse.
 
-The Python algorithms, data adapters, runners, and checks were implemented from scratch for this reproduction. NumPy and SciPy provide array operations, linear algebra, MAT-file reading, sparse matrices, and distances. Matplotlib provides figures and HSV conversion. Pillow decodes images. The MPCA package supplies the gait sample data and its preprocessing documentation. Its paper is Haiping Lu, K. N. Plataniotis, and A. N. Venetsanopoulos, *MPCA: Multilinear Principal Component Analysis of Tensor Objects*, IEEE Transactions on Neural Networks, 19(1), 18-39, 2008. The Corel-10K distributor credits Guang-Hai Liu and requests citation of Liu, Li, Zhang, and Xu, *Image retrieval based on micro-structure descriptor*, Pattern Recognition, 44(9), 2123-2133, 2011. This project extracts the target MFA paper's descriptors from those images. Retain the data providers' attribution and applicable licenses when obtaining or handling their packages.
+The Python algorithms, data adapters, runners, and checks were implemented from scratch for this reproduction. NumPy and SciPy provide array operations, linear algebra, sparse matrices, and distances. Matplotlib provides figures and HSV conversion. Pillow decodes images. Obtain CASIA-B under its provider's terms. OpenGait supplies a reference for the CASIA-B split conventions cited in the experiment README. The Corel-10K distributor credits Guang-Hai Liu and requests citation of Liu, Li, Zhang, and Xu, *Image retrieval based on micro-structure descriptor*, Pattern Recognition, 44(9), 2123-2133, 2011. This project extracts the target MFA paper's descriptors from those images. Retain the data providers' attribution and applicable licenses when obtaining or handling their packages.

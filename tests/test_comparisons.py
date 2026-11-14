@@ -1,21 +1,11 @@
-"""Regressions for the source-paper baseline, LPP, DATER, and MMFA equations."""
+"""Regressions for the source-paper LPP, DATER, and MMFA equations."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
 import numpy as np
 from numpy.testing import assert_allclose
 from scipy.spatial.distance import cdist
 
-from mfa.baseline import (
-    baseline_similarity,
-    frame_similarities,
-    identify_normalized_segments,
-    identify_ordered_recordings,
-    load_ordered_recordings,
-)
-from mfa.data import GaitSet
 from mfa.matrix_methods import (
     MatrixGraphProblem,
     MatrixProjection,
@@ -29,46 +19,6 @@ from mfa.methods import Projection, build_graphs, discriminant_directions, fit_l
 
 
 class ComparisonRules(unittest.TestCase):
-    def test_tanimoto_uses_foreground_union(self):
-        first = np.array([[[1, 1], [0, 0]]], dtype=bool)
-        second = np.array([[[1, 0], [1, 0]]], dtype=bool)
-        assert_allclose(frame_similarities(first, second), [[1 / 3]])
-        assert_allclose(frame_similarities(first * False, second * False), [[0.]])
-
-    def test_baseline_slides_over_the_entire_gallery_and_takes_median(self):
-        first, second, third = np.eye(3, dtype=bool).reshape(3, 1, 3)
-        gallery = np.stack([third, first, second])
-        probe = np.stack([first, second, first, second, third, third, second])
-        self.assertEqual(baseline_similarity(probe, gallery, 2), 2.)
-        with self.assertRaises(ValueError):
-            baseline_similarity(probe, gallery, 4)
-
-    def test_adapted_baseline_respects_foreground_polarity_and_recordings(self):
-        silhouettes = 1 - np.eye(4, dtype=np.uint8).reshape(4, 2, 2)
-        segments = np.stack([silhouettes[:2], silhouettes[:2], silhouettes[2:], silhouettes[2:]])
-        labels = np.repeat([1, 2], 2)
-        dataset = GaitSet("Gallery", segments.mean(axis=1), labels, {}, segments)
-        result = identify_normalized_segments(dataset, dataset, foreground_value=0)
-        self.assertEqual(result["sequences"], 2)
-        self.assertEqual(result["correct_rank1"], 2)
-
-    def test_ordered_npz_loading_and_identification(self):
-        frames = np.eye(4, dtype=np.uint8).reshape(4, 2, 2)
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "ordered.npz"
-            np.savez(path, frames=frames, offsets=[0, 2, 4], labels=[1, 2], periods=[2, 2])
-            recordings, audit = load_ordered_recordings(path, [1, 1, 2, 2], foreground_value=1)
-            self.assertEqual(audit["recordings"], 2)
-            self.assertEqual(identify_ordered_recordings(recordings, recordings)["correct_rank1"], 2)
-            with self.assertRaises(ValueError):
-                load_ordered_recordings(path, [1, 3])
-            gallery_path = Path(directory) / "gallery.npz"
-            np.savez(gallery_path, frames=frames, offsets=[0, 2, 4], labels=[1, 2])
-            recordings, _ = load_ordered_recordings(gallery_path, [1, 2], require_periods=False)
-            self.assertEqual(len(recordings), 2)
-            with self.assertRaises(ValueError):
-                load_ordered_recordings(gallery_path, [1, 2])
-
     def test_lpp_solves_the_smallest_heat_kernel_generalized_eigenproblem(self):
         samples = np.array([[0., 0.], [1., .1], [4., 1.], [5., 2.]])
         pca = Projection(np.zeros(2), np.eye(2))
@@ -88,15 +38,6 @@ class ComparisonRules(unittest.TestCase):
             assert_allclose(left @ vector, value * (right @ vector), atol=1e-11)
         self.assertLessEqual(eigenvalues[0], eigenvalues[1])
         self.assertEqual(diagnostics["undirected_edges"], 2)
-
-    def test_ordered_loader_rejects_decreasing_unsigned_offsets(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "ordered.npz"
-            np.savez(path, frames=np.ones((6, 2, 2), dtype=np.uint8),
-                     offsets=np.array([0, 5, 3, 6], dtype=np.uint64),
-                     labels=np.array([1, 2, 3]), periods=np.array([1, 1, 1]))
-            with self.assertRaises(ValueError):
-                load_ordered_recordings(path, [1, 2, 3])
 
     def test_bilinear_features_match_explicit_two_sided_projection(self):
         random = np.random.default_rng(1)

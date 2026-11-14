@@ -20,7 +20,7 @@ mfa/methods.py         Shared LDA, LPP, MFA-1, and MFA-2 algorithms
 mfa/matrix_methods.py  Shared DATER and MMFA algorithms
 ```
 
-The CASIA-B loader and evaluator handle PNG recordings directly. The shared numerical subspace implementations also serve the USF experiments.
+The CASIA-B loader and evaluator handle PNG recordings directly. The mfa package supplies the numerical subspace implementations, and its common graph and solver routines also support image retrieval.
 
 ## Input data
 
@@ -221,8 +221,8 @@ The original values quote Tables I-II on the USF database and probes A-L. They p
 
 The project regression suite covers recording isolation, gap-aware cycles, exact-span compression, bilinear checkpoints, partial-iteration recovery, independent probe/rank choices, and batched/direct distance agreement including near ties.
 
-All 50 regression checks pass. An independent audit verifies all 2,537 jobs, all 63,264 candidate/probe rows, the 42 selected contexts, and all 10,332 selected-model recording predictions. It refits 30 distinct selected settings from the full gallery and recomputes 1,270,836 probe-to-identity distance entries using direct squared distances. All selected scores agree.
+All 40 regression checks pass. An independent audit verifies all 2,537 jobs, all 63,264 candidate/probe rows, the 42 selected contexts, and all 10,332 selected-model recording predictions. It refits 30 distinct selected settings from the full gallery and recomputes 1,270,836 probe-to-identity distance entries using direct squared distances. All selected scores agree.
 
 The search records 60 DATER jobs and 360 MMFA jobs with no feasible candidate because of mode-rank limits. Another 59 matrix jobs retain valid updates before a later rank failure. The published maxima use the feasible candidates. Two near-cutoff search evaluations required direct-distance rechecking. A complete resume preserves all 2,624 checked checkpoint and numerical result artifacts byte for byte. The local verification.json records the audit counts and checks.
 
-Datasets, caches, fitted models, and generated results use ignored directories. The loader, period estimator, evaluators, runners, and checks are project implementations. The shared algorithm sources serve both USF and CASIA-B. OpenGait supplies a reference for split conventions. Obtain and handle CASIA-B under its provider's terms.
+Datasets, caches, fitted models, and generated results use ignored directories. The loader, period estimator, evaluators, runners, and checks are project implementations. The mfa package contains the subspace algorithms used by this experiment. OpenGait supplies a reference for split conventions. Obtain and handle CASIA-B under its provider's terms.

@@ -1,15 +1,11 @@
 """Small regressions for the paper-specific graph, solver, and matching rules."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
-from scipy.io import savemat
 from scipy.linalg import eigh
 
-from mfa.data import load_mpca_set
 from mfa.evaluation import identify, sequence_distances
 from mfa.methods import (
     TraceRatioProblem,
@@ -20,7 +16,6 @@ from mfa.methods import (
     graph_scatter,
     iterate_mfa2,
 )
-from run_experiment import dimensions_for, summarize
 
 
 class PaperRules(unittest.TestCase):
@@ -88,17 +83,6 @@ class PaperRules(unittest.TestCase):
         self.assertEqual(result["sequences"], 1)
         self.assertEqual(result["correct_rank1"], 1)
 
-    def test_segment_mean_and_unknown_identity_exclusion(self):
-        with TemporaryDirectory() as directory:
-            frames = np.ones((2, 2, 4, 3), dtype=np.uint8)
-            frames[:, :, 2:, 0] = 0
-            path = Path(directory) / "probe.mat"
-            savemat(path, {"fea3D": frames, "gnd": np.array([1, 2, 0])})
-            dataset = load_mpca_set(path, "A", np.array([1, 2]))
-            assert_allclose(dataset.images[0], .5)
-            assert_array_equal(dataset.labels, [1, 2])
-            self.assertEqual(dataset.audit["excluded_label_zero_segments"], 1)
-
     def test_lda_respects_class_rank(self):
         random = np.random.default_rng(8)
         samples = random.normal(size=(24, 5))
@@ -106,25 +90,6 @@ class PaperRules(unittest.TestCase):
         pca = fit_pca(samples)
         projection = fit_lda(samples, labels, pca)
         self.assertEqual(projection.matrix.shape[1], 2)
-
-    def test_dimension_grid_checks_each_method_bound(self):
-        self.assertEqual(dimensions_for(["all"], 3, "LDA"), [1, 2, 3])
-        with self.assertRaises(ValueError):
-            dimensions_for(["4"], 3, "LDA")
-
-    def test_summary_pools_counts_and_keeps_rank_specific_parameters(self):
-        first = {"sequences": 2, "correct_rank1": 1, "correct_rank5": 2,
-                 "rank1": .5, "rank5": 1., "dimension": 1,
-                 "k1": 1, "k2": 50, "iteration": 1}
-        second = {**first, "sequences": 1, "correct_rank1": 0,
-                  "correct_rank5": 1, "rank1": 0., "dimension": 2}
-        best = {("MFA2", "A", 1): first, ("MFA2", "A", 5): {**first, "iteration": 2},
-                ("MFA2", "B", 1): second, ("MFA2", "B", 5): second}
-        rows = summarize(best)
-        self.assertEqual(rows[0]["rank1_iteration"], 1)
-        self.assertEqual(rows[0]["rank5_iteration"], 2)
-        self.assertAlmostEqual(rows[-1]["rank1"], 1 / 3)
-        self.assertEqual(rows[-1]["rank5"], 1.)
 
 
 if __name__ == "__main__":

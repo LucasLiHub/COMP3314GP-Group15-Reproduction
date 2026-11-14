@@ -11,11 +11,13 @@ from pathlib import Path
 import platform
 from time import perf_counter
 
+ROOT = Path(__file__).resolve().parent
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".matplotlib"))
 
-from run_experiment import ROOT, write_json
-
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 import numpy as np
@@ -27,6 +29,12 @@ from mfa.cbir_evaluation import initialize_worker, prepare_distances, run_job
 
 
 METHODS = ["Euclidean", "BDA", "MBA", "KDBDA", "KMBA"]
+
+
+def write_json(path, value):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    temporary.replace(path)
 
 
 def build_parameter_jobs(methods, dimensions, k1_values, k2_values, kernel_indices, delta0):
