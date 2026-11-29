@@ -18,7 +18,7 @@ $env:OMP_NUM_THREADS = "1"
 
 On macOS or Linux, use `.venv/bin/python` for the Python commands and set the corresponding environment variables in the shell.
 
-## CASIA-B gait experiment
+## Gait recognition reproduction on CASIA-B
 
 
 The run_casia_b.py entry point evaluates seven gait methods on 123 eligible identities, with identity 005 excluded by the input-quality rule, at 90 degrees using 64 by 64 silhouettes. The experiment estimates full gait cycles and averages each cycle into one silhouette. This is a partial method reproduction on CASIA-B. The paper uses USF data with alternating people, image sizes, and conditions.
@@ -45,7 +45,7 @@ The completed run fits 21,088 feasible configurations and records 63,264 probe-g
 
 Use --resume with the command above to reuse completed checkpoints and validation protocol is optionally available through --protocol validation and uses nm-04 for parameter selection. Both of the protocols operate on CASIA-B. This README describes their selection rules and output files.
 
-## Content-based image retrieval
+## Content-based image retrieval reproduction on Corel-10K
 
 ### Data and features
 
