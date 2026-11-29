@@ -6,8 +6,9 @@ In this reproduction, we applied from-scratch Python implementations of CASIA-B 
 Our reproduction references from the paper that we are investigating into, i.e.
 Dong Xu, Shuicheng Yan, Dacheng Tao, Stephen Lin, and Hong-Jiang Zhang. *Marginal Fisher Analysis and Its Variants for Human Gait Recognition and Content-Based Image Retrieval*. IEEE Transactions on Image Processing, 16(11), 2811-2821, 2007. DOI `10.1109/TIP.2007.906769`. [Publication](https://doi.org/10.1109/TIP.2007.906769)
 
-## Setup
-Run the following commands from the repository root in PowerShell using Python 3.12 and the pinned dependencies.
+## Setup and Run
+
+From the repository root, run the following commands in PowerShell with Python 3.12 to create a virtual environment and install the pinned dependencies.
 
 ```powershell
 python -m venv .venv
@@ -16,7 +17,16 @@ $env:OPENBLAS_NUM_THREADS = "1"
 $env:OMP_NUM_THREADS = "1"
 ```
 
-On macOS or Linux, use `.venv/bin/python` for the Python commands and set the corresponding environment variables in the shell.
+Place the CASIA-B silhouette recordings under `data/CASIA-B/` and the Corel-10K category folders under `data/corel-10k-dataset-main/dataset/`. Each experiment can be run independently and requires only its own dataset.
+
+| Experiment | Command |
+| --- | --- |
+| CASIA-B gait recognition across all seven methods, with the full parameter search | `.venv/Scripts/python.exe run_casia_b.py --protocol paper-search --search-workers 4 --output results/casia-b-090-paper-search` |
+| Corel-10K image retrieval across all five methods, with parameter tuning | `.venv/Scripts/python.exe run_cbir.py --tune --workers 8 --output results/cbir-tuned` |
+
+Each command writes the final results to `summary.csv` in its output directory. To continue an interrupted run, repeat the same command with `--resume`. To start a fresh run, choose a new output directory.
+
+On macOS or Linux, use `.venv/bin/python` in place of `.venv/Scripts/python.exe` and set the thread limits with `export OPENBLAS_NUM_THREADS=1` and `export OMP_NUM_THREADS=1`.
 
 ## Gait recognition reproduction on CASIA-B
 
