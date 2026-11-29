@@ -49,7 +49,7 @@ Use --resume with the command above to reuse completed checkpoints and validatio
 
 ### Data and features
 
-The CBIR experiments use the supplied Corel-10K distribution, with 100 numeric category folders and 100 images per category. Place its `dataset` directory under `data/corel-10k-dataset-main/`. Category zero is retained. All 10,000 images decode successfully. The main experiment retains the pixel-identical pair `45/45_4553.jpg` and `45/45_4588.jpg`, and the manually flagged `91/91_9145.jpg`. The latter shows cigars among instrument examples and is a fully opaque PNG/RGBA image with a JPG extension. The loader decodes by content and converts every image to RGB. File hashes, actual formats, dimensions, and duplicate groups are saved in the dataset audit. [Corel-10K distribution](https://github.com/gabrieldgf4/corel-10k-dataset)
+The CBIR experiments use the supplied Corel-10K distribution, with 100 numeric category folders and 100 images per category. Place its `dataset` directory under `data/corel-10k-dataset-main/`. Category zero is retained. All 10,000 images decode successfully. The main experiment retains the pixel-identical pair `45/45_4553.jpg` and `45/45_4588.jpg`, alongside the manually flagged `91/91_9145.jpg`. The latter shows cigars among instrument examples and is a fully opaque PNG/RGBA image with a JPG extension. The loader decodes by content and converts every image to RGB. File hashes, actual formats, dimensions, and duplicate groups are saved in the dataset audit. [Corel-10K distribution](https://github.com/gabrieldgf4/corel-10k-dataset)
 
 The feature vector follows Section VI-B and has 285 coordinates.
 
