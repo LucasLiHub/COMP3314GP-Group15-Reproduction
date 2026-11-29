@@ -1,14 +1,13 @@
 # COMP3314 Group 15 - MFA Reproduction
 
-From-scratch Python implementations of CASIA-B gait recognition and Corel-10K content-based image retrieval for a COMP3314 group project. The gait methods are cycle-mean Euclidean matching, LDA, LPP, MFA-1, MFA-2, DATER, and MMFA. The retrieval methods are Euclidean matching, BDA, MBA, KDBDA, and KMBA.
+In this reproduction, we applied from-scratch Python implementations of CASIA-B gait recognition and Corel-10K content-based image retrieval, with gait methods including cycle-mean Euclidean matching, LDA, LPP, MFA-1, MFA-2, DATER, and MMFA as in the paper. The retrieval methods are Euclidean matching, BDA, MBA, KDBDA, and KMBA.
 
 ## Paper
-
+Our reproduction references from the paper that we are investigating into, i.e.
 Dong Xu, Shuicheng Yan, Dacheng Tao, Stephen Lin, and Hong-Jiang Zhang. *Marginal Fisher Analysis and Its Variants for Human Gait Recognition and Content-Based Image Retrieval*. IEEE Transactions on Image Processing, 16(11), 2811-2821, 2007. DOI `10.1109/TIP.2007.906769`. [Publication](https://doi.org/10.1109/TIP.2007.906769)
 
 ## Setup
-
-Use Python 3.12 and the pinned dependencies. Run these commands from the repository root in PowerShell.
+Run the following commands from the repository root in PowerShell using Python 3.12 and the pinned dependencies.
 
 ```powershell
 python -m venv .venv
@@ -17,21 +16,22 @@ $env:OPENBLAS_NUM_THREADS = "1"
 $env:OMP_NUM_THREADS = "1"
 ```
 
-On macOS or Linux, use `.venv/bin/python` for the Python commands and set the corresponding environment variables in your shell.
+On macOS or Linux, use `.venv/bin/python` for the Python commands and set the corresponding environment variables in the shell.
 
 ## CASIA-B gait experiment
 
-The run_casia_b.py entry point evaluates seven gait methods on 123 eligible identities at 90 degrees using 64 by 64 silhouettes. Identity 005 is excluded by the documented input-quality rule. The experiment estimates full gait cycles and averages each cycle into one silhouette. This is a partial method reproduction on CASIA-B. The target paper uses USF data with different people, image sizes, and conditions.
+
+The run_casia_b.py entry point evaluates seven gait methods on 123 eligible identities, with identity 005 excluded by the input-quality rule, at 90 degrees using 64 by 64 silhouettes. The experiment estimates full gait cycles and averages each cycle into one silhouette. This is a partial method reproduction on CASIA-B. The paper uses USF data with alternating people, image sizes, and conditions.
 
 Every candidate trains on nm-01..04. NM uses nm-05..06, BG uses bg-01..02, and CL uses cl-01..02. The default paper-search protocol selects settings independently for each probe group and each reported rank, following the reporting structure of Tables I-II. The reported scores use probe labels for parameter selection. Pooled results aggregate the probe-specific maxima.
 
-Place the silhouette recordings under data/CASIA-B/ with identity, recording-type, and view subdirectories. The dedicated experiment README specifies the complete input layout, preprocessing rules, candidate grids, method equations, and selected settings. [CASIA-B protocol and final results](casia_b/README.md)
+Place the silhouette recordings under data/CASIA-B/ with identity, recording-type, and view subdirectories. The following specifies the complete input layout, preprocessing rules, candidate grids, method equations, and selected settings. [CASIA-B protocol and final results](casia_b/README.md)
 
 ```powershell
 .venv/Scripts/python.exe run_casia_b.py --protocol paper-search --search-workers 4 --output results/casia-b-090-paper-search
 ```
 
-The completed run fits 21,088 feasible configurations and records 63,264 probe-group scores. Each candidate uses 492 gallery recordings and 997 cycle means. Each probe group contains 246 recording-level queries. The table reports independently selected Rank-1 / Rank-5 percentages.
+The completed run fits 21,088 feasible configurations and records 63,264 probe-group scores. Each candidate uses 492 gallery recordings and 997 cycle means and each probe group contains 246 recording-level queries. The table reports independently selected Rank-1 / Rank-5 percentages.
 
 | Method | NM | BG | CL | Pooled |
 | --- | ---: | ---: | ---: | ---: |
@@ -43,7 +43,7 @@ The completed run fits 21,088 feasible configurations and records 63,264 probe-g
 | DATER | 99.19 / 99.59 | 61.38 / 84.55 | 32.11 / 58.94 | 64.23 / 81.03 |
 | MMFA | 99.19 / 100.00 | 73.17 / 91.46 | 36.18 / 58.94 | 69.51 / 83.47 |
 
-Use --resume with the same command to reuse completed checkpoints. The optional validation protocol is available through --protocol validation and uses nm-04 for parameter selection. Both protocols operate on CASIA-B. The dedicated README describes their selection rules and output files.
+Use --resume with the command above to reuse completed checkpoints and validation protocol is optionally available through --protocol validation and uses nm-04 for parameter selection. Both of the protocols operate on CASIA-B. This README describes their selection rules and output files.
 
 ## Content-based image retrieval
 
